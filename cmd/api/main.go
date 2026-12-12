@@ -17,11 +17,17 @@ import (
 func main() {
 	ctx := context.Background()
 	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" { log.Fatal("DATABASE_URL is required") }
+	if dsn == "" {
+		log.Fatal("DATABASE_URL is required")
+	}
 	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil { log.Fatal(err) }
+	if err != nil {
+		log.Fatal(err)
+	}
 	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil { log.Fatal(err) }
+	if err := pool.Ping(ctx); err != nil {
+		log.Fatal(err)
+	}
 
 	service := api.New(pool)
 	r := chi.NewRouter()
@@ -49,11 +55,26 @@ func main() {
 			r.Post("/kyc/session", service.KYCSession)
 		})
 	})
-	server := &http.Server{Addr: env("HTTP_ADDR", ":8080"), Handler: r, ReadHeaderTimeout: 5*time.Second}
-	go func() { log.Printf("PaySplit API listening on %s", server.Addr); if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed { log.Fatal(err) } }()
-	stop, cancel := signal.NotifyContext(ctx, os.Interrupt); defer cancel(); <-stop.Done()
-	shutdown, done := context.WithTimeout(context.Background(), 10*time.Second); defer done()
-	if err := server.Shutdown(shutdown); err != nil { log.Printf("shutdown: %v", err) }
+	server := &http.Server{Addr: env("HTTP_ADDR", ":8080"), Handler: r, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		log.Printf("PaySplit API listening on %s", server.Addr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+	stop, cancel := signal.NotifyContext(ctx, os.Interrupt)
+	defer cancel()
+	<-stop.Done()
+	shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	if err := server.Shutdown(shutdown); err != nil {
+		log.Printf("shutdown: %v", err)
+	}
 }
 
-func env(k, fallback string) string { if v := os.Getenv(k); v != "" { return v }; return fallback }
+func env(k, fallback string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return fallback
+}
