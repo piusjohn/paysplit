@@ -23,7 +23,9 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/piusjohn/paysplit/internal/split"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -90,6 +92,11 @@ func (a *API) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO wallets(id,user_id,name,kind,currency) VALUES($1,$2,'Salary collection','collection','NGN')`, newID(), uid)
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	_, err = tx.Exec(r.Context(), `INSERT INTO wallets(id,user_id,name,kind,currency) VALUES($1,$2,'Savings','savings','NGN')`, newID(), uid)
 	if err != nil {
 		fail(w, 500, "database error")
 		return
@@ -295,6 +302,7 @@ func (a *API) CreateRule(w http.ResponseWriter, r *http.Request) {
 		BeneficiaryID       string `json:"beneficiary_id" validate:"omitempty,uuid4"`
 		Kind                string `json:"kind" validate:"required,oneof=fixed percentage"`
 		Value               int64  `json:"value" validate:"gt=0"`
+		Position            int    `json:"position" validate:"gte=0"`
 	}
 	if !decode(w, r, &in) || !a.valid(w, in) {
 		return
@@ -315,11 +323,11 @@ func (a *API) CreateRule(w http.ResponseWriter, r *http.Request) {
 	if in.BeneficiaryID != "" {
 		beneficiaryID = in.BeneficiaryID
 	}
-	tag, err := a.db.Exec(r.Context(), `INSERT INTO rules(id,user_id,destination_wallet_id,beneficiary_id,kind,value)
-		SELECT $1,$2,$3,$4,$5,$6
-		WHERE ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM wallets WHERE id=$3 AND user_id=$2))
+	tag, err := a.db.Exec(r.Context(), `INSERT INTO rules(id,user_id,destination_wallet_id,beneficiary_id,kind,value,position)
+		SELECT $1,$2,$3,$4,$5,$6,$7
+		WHERE ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM wallets WHERE id=$3 AND user_id=$2 AND kind='savings'))
 		AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM beneficiaries WHERE id=$4 AND user_id=$2))`,
-		id, userID(r), destinationID, beneficiaryID, in.Kind, in.Value)
+		id, userID(r), destinationID, beneficiaryID, in.Kind, in.Value, in.Position)
 	if err != nil {
 		fail(w, 404, "wallet/beneficiary not found or invalid")
 		return
@@ -334,11 +342,12 @@ func (a *API) CreateRule(w http.ResponseWriter, r *http.Request) {
 		"beneficiary_id":        beneficiaryID,
 		"kind":                  in.Kind,
 		"value":                 in.Value,
+		"position":              in.Position,
 	})
 }
 
 func (a *API) ListRules(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT id,destination_wallet_id,beneficiary_id,kind,value,active FROM rules WHERE user_id=$1 ORDER BY position,created_at`, userID(r))
+	rows, err := a.db.Query(r.Context(), `SELECT id,destination_wallet_id,beneficiary_id,kind,value,position,active FROM rules WHERE user_id=$1 ORDER BY position,created_at`, userID(r))
 	if err != nil {
 		fail(w, 500, "database error")
 		return
@@ -350,12 +359,13 @@ func (a *API) ListRules(w http.ResponseWriter, r *http.Request) {
 		BeneficiaryID       *string `json:"beneficiary_id"`
 		Kind                string  `json:"kind"`
 		Value               int64   `json:"value"`
+		Position            int     `json:"position"`
 		Active              bool    `json:"active"`
 	}
 	out := []rule{}
 	for rows.Next() {
 		var x rule
-		if rows.Scan(&x.ID, &x.DestinationWalletID, &x.BeneficiaryID, &x.Kind, &x.Value, &x.Active) != nil {
+		if rows.Scan(&x.ID, &x.DestinationWalletID, &x.BeneficiaryID, &x.Kind, &x.Value, &x.Position, &x.Active) != nil {
 			fail(w, 500, "database error")
 			return
 		}
@@ -364,21 +374,288 @@ func (a *API) ListRules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// Split execution fails closed until the signed payment sandbox contract is configured.
 func (a *API) CreateSplit(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		WalletID string `json:"wallet_id" validate:"required,uuid4"`
-		Cycle    string `json:"cycle_key" validate:"required,max=100"`
-		Income   int64  `json:"income_kobo" validate:"gt=0"`
-	}
-	if !decode(w, r, &in) || !a.valid(w, in) {
-		return
-	}
-	if r.Header.Get("Idempotency-Key") == "" {
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" || len(idempotencyKey) > 255 {
 		fail(w, 400, "Idempotency-Key required")
 		return
 	}
-	fail(w, 503, "payment sandbox is not configured; split execution is disabled")
+
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	defer tx.Rollback(r.Context())
+
+	var collectionID string
+	var income int64
+	err = tx.QueryRow(r.Context(), `
+		SELECT id,balance_kobo
+		FROM wallets
+		WHERE user_id=$1 AND kind='collection'
+		FOR UPDATE`, userID(r)).Scan(&collectionID, &income)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "collection wallet not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+
+	tag, err := tx.Exec(r.Context(), `
+		INSERT INTO idempotency_keys(user_id,key,response)
+		VALUES($1,$2,NULL)
+		ON CONFLICT(user_id,key) DO NOTHING`, userID(r), idempotencyKey)
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		var stored []byte
+		if err = tx.QueryRow(r.Context(), `
+			SELECT response FROM idempotency_keys
+			WHERE user_id=$1 AND key=$2`, userID(r), idempotencyKey).Scan(&stored); err != nil {
+			fail(w, 409, "idempotent request is still processing")
+			return
+		}
+		if len(stored) == 0 {
+			fail(w, 409, "idempotent request has no stored response")
+			return
+		}
+		if err = tx.Commit(r.Context()); err != nil {
+			fail(w, 500, "database error")
+			return
+		}
+		writeJSONBytes(w, 200, stored)
+		return
+	}
+
+	if income == 0 {
+		fail(w, 422, "collection wallet balance is zero")
+		return
+	}
+
+	ruleRows, err := tx.Query(r.Context(), `
+		SELECT id,destination_wallet_id,beneficiary_id,kind,value
+		FROM rules
+		WHERE user_id=$1 AND active=true
+		ORDER BY CASE WHEN kind='fixed' THEN 0 ELSE 1 END, position, created_at, id`, userID(r))
+	if err != nil {
+		fail(w, 500, "could not load split rules")
+		return
+	}
+	type splitRule struct {
+		id                  string
+		destinationWalletID *string
+		beneficiaryID       *string
+		kind                string
+		value               int64
+	}
+	var planRules []split.Rule
+	var rules []splitRule
+	rulesByID := make(map[string]splitRule)
+	for ruleRows.Next() {
+		var rule splitRule
+		if err = ruleRows.Scan(&rule.id, &rule.destinationWalletID, &rule.beneficiaryID, &rule.kind, &rule.value); err != nil {
+			ruleRows.Close()
+			fail(w, 500, "could not load split rules")
+			return
+		}
+		rulesByID[rule.id] = rule
+		rules = append(rules, rule)
+		planRules = append(planRules, split.Rule{ID: rule.id, Kind: rule.kind, Value: rule.value})
+	}
+	if err = ruleRows.Err(); err != nil {
+		ruleRows.Close()
+		fail(w, 500, "could not load split rules")
+		return
+	}
+	ruleRows.Close()
+
+	allocations, remainder, err := split.Plan(income, planRules)
+	if err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+
+	type savingsWallet struct {
+		balance int64
+		created time.Time
+	}
+	savings := make(map[string]savingsWallet)
+	savingsRows, err := tx.Query(r.Context(), `
+		SELECT id,balance_kobo,created_at
+		FROM wallets
+		WHERE user_id=$1 AND kind='savings'
+		ORDER BY created_at,id
+		FOR UPDATE`, userID(r))
+	if err != nil {
+		fail(w, 500, "could not lock savings wallets")
+		return
+	}
+	var defaultSavingsID string
+	for savingsRows.Next() {
+		var id string
+		var wallet savingsWallet
+		if err = savingsRows.Scan(&id, &wallet.balance, &wallet.created); err != nil {
+			savingsRows.Close()
+			fail(w, 500, "could not lock savings wallets")
+			return
+		}
+		if defaultSavingsID == "" {
+			defaultSavingsID = id
+		}
+		savings[id] = wallet
+	}
+	if err = savingsRows.Err(); err != nil {
+		savingsRows.Close()
+		fail(w, 500, "could not lock savings wallets")
+		return
+	}
+	savingsRows.Close()
+	if defaultSavingsID == "" {
+		defaultSavingsID = newID()
+		_, err = tx.Exec(r.Context(), `
+			INSERT INTO wallets(id,user_id,name,kind,currency)
+			VALUES($1,$2,'Savings','savings','NGN')`, defaultSavingsID, userID(r))
+		if err != nil {
+			fail(w, 500, "could not create savings wallet")
+			return
+		}
+		savings[defaultSavingsID] = savingsWallet{}
+	}
+
+	for _, rule := range rules {
+		if rule.destinationWalletID == nil {
+			continue
+		}
+		if _, ok := savings[*rule.destinationWalletID]; !ok {
+			fail(w, 422, "rule destination must be a savings wallet owned by the user")
+			return
+		}
+	}
+
+	splitID := newID()
+	cycleKey := "manual:" + splitID
+	_, err = tx.Exec(r.Context(), `
+		INSERT INTO splits(id,user_id,wallet_id,cycle_key,status,income_kobo)
+		VALUES($1,$2,$3,$4,'pending',$5)`, splitID, userID(r), collectionID, cycleKey, income)
+	if err != nil {
+		fail(w, 500, "could not create split record")
+		return
+	}
+	transferCount := 0
+	creditedSavings := make(map[string]int64)
+	responseAllocations := make([]map[string]any, 0, len(allocations)+1)
+	for _, allocation := range allocations {
+		rule := rulesByID[allocation.RuleID]
+		reference := fmt.Sprintf("split:%s:%s", splitID, rule.id)
+		allocationResponse := map[string]any{"rule_id": rule.id, "amount_kobo": allocation.Amount}
+		var transferID any
+		if rule.beneficiaryID != nil {
+			newTransferID := newID()
+			transferID = newTransferID
+			transferKey := newID()
+			_, err = tx.Exec(r.Context(), `
+				INSERT INTO transfers(id,user_id,split_id,rule_id,amount_kobo,status,idempotency_key)
+				VALUES($1,$2,$3,$4,$5,'pending',$6)`,
+				newTransferID, userID(r), splitID, rule.id, allocation.Amount, transferKey)
+			if err != nil {
+				fail(w, 500, "could not create pending transfer")
+				return
+			}
+			allocationResponse["transfer_id"] = newTransferID
+			transferCount++
+		} else {
+			destinationID := *rule.destinationWalletID
+			creditedSavings[destinationID] += allocation.Amount
+			allocationResponse["destination_wallet_id"] = destinationID
+		}
+		if err = insertLedgerEntry(r.Context(), tx, userID(r), collectionID, splitID, transferID, allocation.Amount, "debit", "Split allocation", reference); err != nil {
+			fail(w, 500, "could not record split debit")
+			return
+		}
+		if rule.destinationWalletID != nil {
+			if err = insertLedgerEntry(r.Context(), tx, userID(r), *rule.destinationWalletID, splitID, nil, allocation.Amount, "credit", "Savings allocation", reference); err != nil {
+				fail(w, 500, "could not record savings credit")
+				return
+			}
+		}
+		responseAllocations = append(responseAllocations, allocationResponse)
+	}
+
+	if remainder > 0 {
+		reference := fmt.Sprintf("split:%s:remainder", splitID)
+		creditedSavings[defaultSavingsID] += remainder
+		if err = insertLedgerEntry(r.Context(), tx, userID(r), collectionID, splitID, nil, remainder, "debit", "Split remainder", reference); err != nil {
+			fail(w, 500, "could not record remainder debit")
+			return
+		}
+		if err = insertLedgerEntry(r.Context(), tx, userID(r), defaultSavingsID, splitID, nil, remainder, "credit", "Savings remainder", reference); err != nil {
+			fail(w, 500, "could not record remainder credit")
+			return
+		}
+		responseAllocations = append(responseAllocations, map[string]any{
+			"rule_id":               "remainder",
+			"amount_kobo":           remainder,
+			"destination_wallet_id": defaultSavingsID,
+		})
+	}
+
+	status := "completed"
+	if transferCount > 0 {
+		status = "pending"
+	}
+	_, err = tx.Exec(r.Context(), `UPDATE splits SET status=$1 WHERE id=$2`, status, splitID)
+	if err != nil {
+		fail(w, 500, "could not update split status")
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `UPDATE wallets SET balance_kobo=balance_kobo-$1 WHERE id=$2`, income, collectionID); err != nil {
+		fail(w, 500, "could not debit collection wallet")
+		return
+	}
+	for walletID, credit := range creditedSavings {
+		if _, err = tx.Exec(r.Context(), `UPDATE wallets SET balance_kobo=balance_kobo+$1 WHERE id=$2 AND user_id=$3`, credit, walletID, userID(r)); err != nil {
+			fail(w, 500, "could not credit savings wallet")
+			return
+		}
+	}
+
+	response := map[string]any{
+		"split_id":       splitID,
+		"cycle_key":      cycleKey,
+		"status":         status,
+		"income_kobo":    income,
+		"remainder_kobo": remainder,
+		"allocations":    responseAllocations,
+	}
+	responseJSON, err := json.Marshal(response)
+	if err != nil {
+		fail(w, 500, "could not encode split response")
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `
+		UPDATE idempotency_keys SET response=$1::jsonb
+		WHERE user_id=$2 AND key=$3`, responseJSON, userID(r), idempotencyKey); err != nil {
+		fail(w, 500, "could not save idempotent response")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		fail(w, 500, "could not commit split")
+		return
+	}
+	writeJSONBytes(w, 200, responseJSON)
+}
+
+func insertLedgerEntry(ctx context.Context, tx pgx.Tx, userID, walletID, splitID string, transferID any, amount int64, direction, description, reference string) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO ledger(id,user_id,wallet_id,split_id,transfer_id,amount_kobo,direction,description,reference)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		newID(), userID, walletID, splitID, transferID, amount, direction, description, reference)
+	return err
 }
 
 func (a *API) Transactions(w http.ResponseWriter, r *http.Request) {
@@ -524,6 +801,11 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+func writeJSONBytes(w http.ResponseWriter, code int, data []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_, _ = w.Write(data)
 }
 func userID(r *http.Request) string { v, _ := r.Context().Value(userKey).(string); return v }
 func newID() string {

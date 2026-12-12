@@ -24,11 +24,11 @@ The service listens on `:8080`. `GET /health` is a health check, `GET /openapi.y
 - `POST /v1/auth/logout`, `GET /v1/me`
 - `GET|POST /v1/wallets`
 - `GET|POST /v1/beneficiaries` (account number is encrypted in Postgres; responses show last four only)
-- `GET|POST /v1/rules` (exactly one of `destination_wallet_id` or `beneficiary_id`; fixed kobo amount, or percentage in basis points; 1000 = 10%)
-- `POST /v1/splits` (requires `Idempotency-Key`; constrained by user, KYC and wallet balance)
+- `GET|POST /v1/rules` (exactly one of `destination_wallet_id` or `beneficiary_id`; fixed kobo amount, or percentage in basis points; 1000 = 10%; optional nonnegative `position` controls order within each rule kind)
+- `POST /v1/splits` (no request body; requires `Idempotency-Key`; atomically splits the current collection balance, with remainder credited to the user's first-created savings wallet)
 - `GET /v1/transactions`, `GET /v1/kyc`, `POST /v1/kyc/session`
 
-The split planner rounds percentage results down to whole kobo and leaves the remainder in the collection wallet. The unique `(user_id, wallet_id, cycle_key)` database constraint is the final defense against a repeated cycle. See the `internal/split` package.
+The split planner applies fixed rules first, then percentage rules to the remaining balance, rounding down to whole kobo. Any remainder is credited to the user's first-created savings wallet. The unique `(user_id, wallet_id, cycle_key)` database constraint is the final defense against a repeated cycle. See the `internal/split` package.
 
 Example registration and wallet calls:
 

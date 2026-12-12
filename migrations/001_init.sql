@@ -59,8 +59,10 @@ CREATE TABLE ledger (
  id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id), wallet_id uuid NOT NULL REFERENCES wallets(id),
  split_id uuid REFERENCES splits(id), transfer_id uuid REFERENCES transfers(id),
  amount_kobo bigint NOT NULL CHECK(amount_kobo > 0), direction text NOT NULL CHECK(direction IN ('credit','debit')),
- description text NOT NULL, reference text NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now()
+ description text NOT NULL, reference text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX ledger_reference_wallet_direction_idx
+ ON ledger(reference,wallet_id,direction);
 -- +goose StatementBegin
 CREATE FUNCTION prevent_ledger_mutation() RETURNS trigger AS $$
 BEGIN

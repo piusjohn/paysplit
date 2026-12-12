@@ -120,6 +120,7 @@ paths:
                 beneficiary_id: { type: string, format: uuid, nullable: true }
                 kind: { type: string, enum: [fixed, percentage] }
                 value: { type: integer, minimum: 1, description: Kobo for fixed; basis points for percentage }
+                position: { type: integer, minimum: 0, default: 0 }
               oneOf:
                 - required: [destination_wallet_id]
                 - required: [beneficiary_id]
@@ -127,6 +128,7 @@ paths:
         '201': { description: Rule created }
   /v1/splits:
     post:
+      description: Splits the authenticated user's current collection wallet balance. This endpoint accepts no request body.
       parameters:
         - in: header
           name: Idempotency-Key
