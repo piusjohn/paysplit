@@ -1,0 +1,59 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/piusjohn/paysplit/internal/api"
+)
+
+func main() {
+	ctx := context.Background()
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" { log.Fatal("DATABASE_URL is required") }
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil { log.Fatal(err) }
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil { log.Fatal(err) }
+
+	service := api.New(pool)
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(20*time.Second))
+	r.Get("/health", service.Health)
+	r.Get("/openapi.yaml", service.OpenAPI)
+	r.Route("/v1", func(r chi.Router) {
+		r.Post("/auth/register", service.Register)
+		r.Post("/auth/login", service.Login)
+		r.Post("/auth/password/reset/request", service.PasswordResetRequest)
+		r.Post("/auth/password/reset/confirm", service.PasswordResetConfirm)
+		r.Group(func(r chi.Router) {
+			r.Use(service.Authenticate)
+			r.Post("/auth/logout", service.Logout)
+			r.Get("/me", service.Me)
+			r.Get("/wallets", service.ListWallets)
+			r.Post("/wallets", service.CreateWallet)
+			r.Get("/beneficiaries", service.ListBeneficiaries)
+			r.Post("/beneficiaries", service.CreateBeneficiary)
+			r.Get("/rules", service.ListRules)
+			r.Post("/rules", service.CreateRule)
+			r.Post("/splits", service.CreateSplit)
+			r.Get("/transactions", service.Transactions)
+			r.Get("/kyc", service.KYCStatus)
+			r.Post("/kyc/session", service.KYCSession)
+		})
+	})
+	server := &http.Server{Addr: env("HTTP_ADDR", ":8080"), Handler: r, ReadHeaderTimeout: 5*time.Second}
+	go func() { log.Printf("PaySplit API listening on %s", server.Addr); if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed { log.Fatal(err) } }()
+	stop, cancel := signal.NotifyContext(ctx, os.Interrupt); defer cancel(); <-stop.Done()
+	shutdown, done := context.WithTimeout(context.Background(), 10*time.Second); defer done()
+	if err := server.Shutdown(shutdown); err != nil { log.Printf("shutdown: %v", err) }
+}
+
+func env(k, fallback string) string { if v := os.Getenv(k); v != "" { return v }; return fallback }

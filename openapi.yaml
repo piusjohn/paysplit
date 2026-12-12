@@ -1,0 +1,154 @@
+openapi: 3.1.0
+info:
+  title: PaySplit API
+  version: 0.1.0
+  description: Salary allocation API. All NGN monetary amounts are integer kobo.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: Service is ready }
+  /openapi.yaml:
+    get:
+      security: []
+      responses:
+        '200': { description: This OpenAPI document }
+  /v1/auth/register:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 12, maxLength: 128 }
+      responses:
+        '200': { description: Registered and signed in }
+        '409': { description: Email already exists }
+  /v1/auth/login:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: Session issued }
+        '401': { description: Invalid credentials }
+  /v1/auth/logout:
+    post:
+      responses:
+        '204': { description: Session revoked }
+  /v1/auth/password/reset/request:
+    post:
+      security: []
+      responses:
+        '200': { description: Reset email request accepted }
+  /v1/auth/password/reset/confirm:
+    post:
+      security: []
+      responses:
+        '204': { description: Password updated; prior sessions revoked }
+  /v1/me:
+    get:
+      responses:
+        '200': { description: Authenticated user and KYC status }
+  /v1/wallets:
+    get:
+      responses:
+        '200': { description: User wallets and integer kobo balances }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind]
+              properties:
+                name: { type: string }
+                kind: { type: string, enum: [savings] }
+      responses:
+        '201': { description: Wallet created }
+  /v1/beneficiaries:
+    get:
+      responses:
+        '200': { description: Beneficiaries with account last four digits only }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, account_number, bank_code]
+              properties:
+                name: { type: string }
+                account_number: { type: string, pattern: '^[0-9]{10}$' }
+                bank_code: { type: string }
+      responses:
+        '201': { description: Encrypted beneficiary created }
+  /v1/rules:
+    get:
+      responses:
+        '200': { description: User split rules }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wallet_id, kind, value]
+              properties:
+                wallet_id: { type: string, format: uuid }
+                beneficiary_id: { type: string, format: uuid }
+                kind: { type: string, enum: [fixed, percentage] }
+                value: { type: integer, minimum: 1, description: Kobo for fixed; basis points for percentage }
+      responses:
+        '201': { description: Rule created }
+  /v1/splits:
+    post:
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      responses:
+        '202': { description: Split accepted }
+        '403': { description: KYC required }
+        '409': { description: Insufficient funds or cycle already processed }
+        '503': { description: Payment adapter is not configured }
+  /v1/transactions:
+    get:
+      responses:
+        '200': { description: Recent ledger movements }
+  /v1/kyc:
+    get:
+      responses:
+        '200': { description: Verification status }
+  /v1/kyc/session:
+    post:
+      responses:
+        '503': { description: Dojah sandbox is not configured }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
