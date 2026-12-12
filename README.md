@@ -10,6 +10,7 @@ Install Go 1.22+, PostgreSQL, and the Goose CLI. Create a local database and exp
 export DATABASE_URL='postgres://localhost/paysplit?sslmode=disable'
 export JWT_SECRET="$(openssl rand -base64 48)"
 export PII_ENCRYPTION_KEY="$(openssl rand -base64 48)"
+go install github.com/pressly/goose/v3/cmd/goose@v3.24.1
 goose -dir migrations postgres "$DATABASE_URL" up
 go run ./cmd/api
 ```
@@ -28,6 +29,15 @@ The service listens on `:8080`. `GET /health` is a health check, `GET /openapi.y
 - `GET /v1/transactions`, `GET /v1/kyc`, `POST /v1/kyc/session`
 
 The split planner rounds percentage results down to whole kobo and leaves the remainder in the collection wallet. The unique `(user_id, wallet_id, cycle_key)` database constraint is the final defense against a repeated cycle. See the `internal/split` package.
+
+Example registration and wallet calls:
+
+```sh
+curl -X POST http://localhost:8080/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.com","password":"a-long-unique-password"}'
+curl http://localhost:8080/v1/wallets -H "Authorization: Bearer $TOKEN"
+```
 
 ## Current delivery status
 
