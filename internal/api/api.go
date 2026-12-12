@@ -291,12 +291,16 @@ func (a *API) ListBeneficiaries(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) CreateRule(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		WalletID      string `json:"wallet_id" validate:"required,uuid4"`
-		BeneficiaryID string `json:"beneficiary_id" validate:"omitempty,uuid4"`
-		Kind          string `json:"kind" validate:"required,oneof=fixed percentage"`
-		Value         int64  `json:"value" validate:"gt=0"`
+		DestinationWalletID string `json:"destination_wallet_id" validate:"omitempty,uuid4"`
+		BeneficiaryID       string `json:"beneficiary_id" validate:"omitempty,uuid4"`
+		Kind                string `json:"kind" validate:"required,oneof=fixed percentage"`
+		Value               int64  `json:"value" validate:"gt=0"`
 	}
 	if !decode(w, r, &in) || !a.valid(w, in) {
+		return
+	}
+	if (in.DestinationWalletID == "") == (in.BeneficiaryID == "") {
+		fail(w, 422, "exactly one destination_wallet_id or beneficiary_id is required")
 		return
 	}
 	if in.Kind == "percentage" && in.Value > 10000 {
@@ -304,11 +308,18 @@ func (a *API) CreateRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := newID()
-	var bid any
-	if in.BeneficiaryID != "" {
-		bid = in.BeneficiaryID
+	var destinationID, beneficiaryID any
+	if in.DestinationWalletID != "" {
+		destinationID = in.DestinationWalletID
 	}
-	tag, err := a.db.Exec(r.Context(), `INSERT INTO rules(id,user_id,wallet_id,beneficiary_id,kind,value) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM wallets WHERE id=$3 AND user_id=$2) AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM beneficiaries WHERE id=$4 AND user_id=$2))`, id, userID(r), in.WalletID, bid, in.Kind, in.Value)
+	if in.BeneficiaryID != "" {
+		beneficiaryID = in.BeneficiaryID
+	}
+	tag, err := a.db.Exec(r.Context(), `INSERT INTO rules(id,user_id,destination_wallet_id,beneficiary_id,kind,value)
+		SELECT $1,$2,$3,$4,$5,$6
+		WHERE ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM wallets WHERE id=$3 AND user_id=$2))
+		AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM beneficiaries WHERE id=$4 AND user_id=$2))`,
+		id, userID(r), destinationID, beneficiaryID, in.Kind, in.Value)
 	if err != nil {
 		fail(w, 404, "wallet/beneficiary not found or invalid")
 		return
@@ -317,26 +328,34 @@ func (a *API) CreateRule(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "wallet/beneficiary not found")
 		return
 	}
-	writeJSON(w, 201, map[string]any{"id": id, "wallet_id": in.WalletID, "kind": in.Kind, "value": in.Value})
+	writeJSON(w, 201, map[string]any{
+		"id":                    id,
+		"destination_wallet_id": destinationID,
+		"beneficiary_id":        beneficiaryID,
+		"kind":                  in.Kind,
+		"value":                 in.Value,
+	})
 }
 
 func (a *API) ListRules(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(r.Context(), `SELECT id,wallet_id,beneficiary_id,kind,value,active FROM rules WHERE user_id=$1`, userID(r))
+	rows, err := a.db.Query(r.Context(), `SELECT id,destination_wallet_id,beneficiary_id,kind,value,active FROM rules WHERE user_id=$1 ORDER BY position,created_at`, userID(r))
 	if err != nil {
 		fail(w, 500, "database error")
 		return
 	}
 	defer rows.Close()
 	type rule struct {
-		ID, WalletID, Kind string
-		BeneficiaryID      *string
-		Value              int64
-		Active             bool
+		ID                  string  `json:"id"`
+		DestinationWalletID *string `json:"destination_wallet_id"`
+		BeneficiaryID       *string `json:"beneficiary_id"`
+		Kind                string  `json:"kind"`
+		Value               int64   `json:"value"`
+		Active              bool    `json:"active"`
 	}
 	out := []rule{}
 	for rows.Next() {
 		var x rule
-		if rows.Scan(&x.ID, &x.WalletID, &x.BeneficiaryID, &x.Kind, &x.Value, &x.Active) != nil {
+		if rows.Scan(&x.ID, &x.DestinationWalletID, &x.BeneficiaryID, &x.Kind, &x.Value, &x.Active) != nil {
 			fail(w, 500, "database error")
 			return
 		}

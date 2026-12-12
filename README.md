@@ -24,7 +24,7 @@ The service listens on `:8080`. `GET /health` is a health check, `GET /openapi.y
 - `POST /v1/auth/logout`, `GET /v1/me`
 - `GET|POST /v1/wallets`
 - `GET|POST /v1/beneficiaries` (account number is encrypted in Postgres; responses show last four only)
-- `GET|POST /v1/rules` (fixed kobo amount, or percentage in basis points; 1000 = 10%)
+- `GET|POST /v1/rules` (exactly one of `destination_wallet_id` or `beneficiary_id`; fixed kobo amount, or percentage in basis points; 1000 = 10%)
 - `POST /v1/splits` (requires `Idempotency-Key`; constrained by user, KYC and wallet balance)
 - `GET /v1/transactions`, `GET /v1/kyc`, `POST /v1/kyc/session`
 

@@ -114,12 +114,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [wallet_id, kind, value]
+              required: [kind, value]
               properties:
-                wallet_id: { type: string, format: uuid }
-                beneficiary_id: { type: string, format: uuid }
+                destination_wallet_id: { type: string, format: uuid, nullable: true }
+                beneficiary_id: { type: string, format: uuid, nullable: true }
                 kind: { type: string, enum: [fixed, percentage] }
                 value: { type: integer, minimum: 1, description: Kobo for fixed; basis points for percentage }
+              oneOf:
+                - required: [destination_wallet_id]
+                - required: [beneficiary_id]
       responses:
         '201': { description: Rule created }
   /v1/splits:
