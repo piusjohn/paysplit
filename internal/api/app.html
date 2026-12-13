@@ -107,7 +107,7 @@
       refresh,
       transactions:()=>run('Transactions loaded',()=>request('/v1/transactions')),
       'kyc-status':()=>run('KYC status loaded',()=>request('/v1/kyc')),
-      kyc:()=>run('Dojah session request',async()=>{const d=await request('/v1/kyc/session',{method:'POST'});if(d.verification_url)window.open(d.verification_url,'_blank','noopener,noreferrer');return d;}),
+      kyc:()=>run('Dojah session request',async()=>{const popup=window.open('about:blank','_blank');try{const d=await request('/v1/kyc/session',{method:'POST'});if(d.verification_url&&popup)popup.location=d.verification_url;else if(popup)popup.close();return d;}catch(e){if(popup)popup.close();throw e;}}),
       collection:()=>run('Collection account request',()=>request('/v1/collection-account',{method:'POST',body:JSON.stringify({identity_type:$('identityType').value,identity_number:$('identityNumber').value.trim()})})),
       wallet:()=>run('Wallet creation',async()=>{const d=await request('/v1/wallets',{method:'POST',body:JSON.stringify({name:$('walletName').value.trim(),kind:'savings'})});$('walletName').value=''; await refresh();return d;}),
       beneficiary:()=>run('Beneficiary creation',async()=>{const d=await request('/v1/beneficiaries',{method:'POST',body:JSON.stringify({name:$('beneficiaryName').value.trim(),account_number:$('accountNumber').value.trim(),bank_code:$('bankCode').value.trim()})});$('accountNumber').value='';await refresh();return d;}),

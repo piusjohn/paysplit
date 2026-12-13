@@ -13,7 +13,7 @@
 | Money | `int64` kobo | No floating point money calculations. Percentage allocations round down. |
 | Scheduling | External cron | The protected worker endpoint is ready for a scheduler; scheduled pay-cycle split triggering still needs an endpoint and cron configuration. |
 | Queue | PostgreSQL transfers table | Durable transfer state and unique idempotency keys; a protected worker dispatches pending transfers through HePaid and signed webhooks reconcile outcomes. |
-| KYC | Dojah EasyOnboard sandbox | Hosted-session and signed `kyc_widget` handling are implemented. The current session call receives 401; matching sandbox credentials and an end-to-end liveness test remain. |
+| KYC | Dojah EasyOnboard sandbox | The API returns a published hosted flow link with a unique reference ID; signed `kyc_widget` handling is implemented. Configure `DOJAH_FLOW_URL` and verify the full flow/webhook end to end. |
 | Payments | HePaid sandbox | Wallet funding accounts, idempotent transfers, and signed wallet-credit/transfer webhooks are implemented; end-to-end sandbox pay-in/split testing remains. |
 | Email | ZeptoMail SMTP | Password reset uses SMTP when configured; Vercel SMTP variables are not yet complete, and transactional event emails remain unfinished. |
 | API docs | Handwritten `openapi.yaml` | Served at `/openapi.yaml`; import into Swagger UI/Scalar. |

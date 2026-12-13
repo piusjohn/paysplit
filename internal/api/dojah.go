@@ -1,96 +1,26 @@
 package api
 
 import (
-	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-const dojahSandboxURL = "https://sandbox.dojah.io"
-
-func dojahCredentials() (string, string) {
-	secret := strings.TrimSpace(os.Getenv("DOJAH_API_KEY"))
-	if secret == "" {
-		secret = strings.TrimSpace(os.Getenv("DOJAH_SECRET_KEY"))
-	}
-	return secret, strings.TrimSpace(os.Getenv("DOJAH_APP_ID"))
-}
-
-func dojahCall(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
-	secret, appID := dojahCredentials()
-	if secret == "" || appID == "" {
-		return nil, fmt.Errorf("Dojah credentials are not configured")
-	}
-	base := strings.TrimRight(strings.TrimSpace(os.Getenv("DOJAH_API_BASE_URL")), "/")
-	if base == "" {
-		base = dojahSandboxURL
-	}
-	var requestBody io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		requestBody = bytes.NewReader(encoded)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, base+path, requestBody)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", secret)
-	req.Header.Set("AppId", appID)
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	response, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		var providerError struct {
-			Code  string `json:"code"`
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(data, &providerError)
-		code := strings.TrimSpace(providerError.Code)
-		if code == "" {
-			code = strings.TrimSpace(providerError.Error)
-		}
-		if len(code) > 80 {
-			code = code[:80]
-		}
-		if code != "" {
-			return nil, fmt.Errorf("Dojah request failed with status %d (code: %s)", response.StatusCode, code)
-		}
-		return nil, fmt.Errorf("Dojah request failed with status %d", response.StatusCode)
-	}
-	return data, nil
-}
-
 func (a *API) KYCSession(w http.ResponseWriter, r *http.Request) {
-	secret, appID := dojahCredentials()
-	widgetID := strings.TrimSpace(os.Getenv("DOJAH_WIDGET_ID"))
-	if secret == "" || appID == "" || widgetID == "" {
-		fail(w, 503, "Dojah credentials and published widget are required")
+	flowURL := strings.TrimSpace(os.Getenv("DOJAH_FLOW_URL"))
+	parsedURL, err := url.Parse(flowURL)
+	if flowURL == "" || err != nil || parsedURL.Scheme != "https" || parsedURL.Hostname() == "" ||
+		(parsedURL.Hostname() != "dojah.io" && !strings.HasSuffix(parsedURL.Hostname(), ".dojah.io")) || parsedURL.User != nil {
+		fail(w, 503, "published Dojah HTTPS flow link is required in DOJAH_FLOW_URL")
 		return
 	}
 	uid := userID(r)
@@ -103,38 +33,16 @@ func (a *API) KYCSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "identity is already verified")
 		return
 	}
-	clientRef := "paysplit-" + strings.ReplaceAll(newID(), "-", "")
-	body := map[string]any{
-		"widget_id":    widgetID,
-		"reference_id": clientRef,
-		"metadata":     map[string]string{"paysplit_user_id": uid},
-	}
-	data, err := dojahCall(r.Context(), http.MethodPost, "/api/v1/kyc/verification/initiate", body)
-	if err != nil {
-		fail(w, 502, "could not start Dojah verification: "+err.Error())
-		return
-	}
-	var response struct {
-		Entity struct {
-			UCode       string `json:"ucode"`
-			ReferenceID string `json:"reference_id"`
-		} `json:"entity"`
-	}
-	if json.Unmarshal(data, &response) != nil || response.Entity.UCode == "" {
-		fail(w, 502, "Dojah returned an invalid verification session")
-		return
-	}
-	ref := response.Entity.ReferenceID
-	if ref == "" {
-		ref = clientRef
-	}
+	ref := "paysplit-" + strings.ReplaceAll(newID(), "-", "")
+	query := parsedURL.Query()
+	query.Set("reference_id", ref)
+	parsedURL.RawQuery = query.Encode()
 	_, err = a.db.Exec(r.Context(), `UPDATE kyc SET status='pending',provider='dojah',provider_ref=$1,updated_at=now() WHERE user_id=$2`, ref, uid)
 	if err != nil {
 		fail(w, 500, "could not save verification session")
 		return
 	}
-	verificationURL := "https://identity.dojah.io/verify/" + url.PathEscape(response.Entity.UCode)
-	writeJSON(w, 200, map[string]string{"status": "pending", "reference_id": ref, "verification_url": verificationURL, "email": email})
+	writeJSON(w, 200, map[string]string{"status": "pending", "reference_id": ref, "verification_url": parsedURL.String(), "email": email})
 }
 
 func (a *API) DojahWebhook(w http.ResponseWriter, r *http.Request) {

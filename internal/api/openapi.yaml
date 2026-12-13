@@ -149,11 +149,11 @@ paths:
         '200': { description: Verification status }
   /v1/kyc/session:
     post:
-      description: Creates a Dojah EasyOnboard verification session and returns the hosted verification URL.
+      description: Creates a reference and returns the configured Dojah EasyOnboard flow link with that reference ID.
       responses:
         '200': { description: Verification session started }
         '409': { description: User is already verified }
-        '503': { description: Dojah sandbox credentials or widget are not configured }
+        '503': { description: Published Dojah HTTPS flow link is not configured }
   /v1/collection-account:
     post:
       description: Opens a HePaid wallet funding account for a KYC verified user. Identity is passed to HePaid and not stored.
