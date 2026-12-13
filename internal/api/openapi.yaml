@@ -1,0 +1,199 @@
+openapi: 3.1.0
+info:
+  title: PaySplit API
+  version: 0.1.0
+  description: Salary allocation API. All NGN monetary amounts are integer kobo.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      responses:
+        '200': { description: Service is ready }
+  /openapi.yaml:
+    get:
+      security: []
+      responses:
+        '200': { description: This OpenAPI document }
+  /v1/auth/register:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 12, maxLength: 128 }
+      responses:
+        '200': { description: Registered and signed in }
+        '409': { description: Email already exists }
+  /v1/auth/login:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: Session issued }
+        '401': { description: Invalid credentials }
+  /v1/auth/logout:
+    post:
+      responses:
+        '204': { description: Session revoked }
+  /v1/auth/password/reset/request:
+    post:
+      security: []
+      responses:
+        '200': { description: Reset email request accepted }
+  /v1/auth/password/reset/confirm:
+    post:
+      security: []
+      responses:
+        '204': { description: Password updated; prior sessions revoked }
+  /v1/me:
+    get:
+      responses:
+        '200': { description: Authenticated user and KYC status }
+  /v1/wallets:
+    get:
+      responses:
+        '200': { description: User wallets and integer kobo balances }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind]
+              properties:
+                name: { type: string }
+                kind: { type: string, enum: [savings] }
+      responses:
+        '201': { description: Wallet created }
+  /v1/beneficiaries:
+    get:
+      responses:
+        '200': { description: Beneficiaries with account last four digits only }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, account_number, bank_code]
+              properties:
+                name: { type: string }
+                account_number: { type: string, pattern: '^[0-9]{10}$' }
+                bank_code: { type: string }
+      responses:
+        '201': { description: Encrypted beneficiary created }
+  /v1/rules:
+    get:
+      responses:
+        '200': { description: User split rules }
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, value]
+              properties:
+                destination_wallet_id: { type: string, format: uuid, nullable: true }
+                beneficiary_id: { type: string, format: uuid, nullable: true }
+                kind: { type: string, enum: [fixed, percentage] }
+                value: { type: integer, minimum: 1, description: Kobo for fixed; basis points for percentage }
+                position: { type: integer, minimum: 0, default: 0 }
+              oneOf:
+                - required: [destination_wallet_id]
+                - required: [beneficiary_id]
+      responses:
+        '201': { description: Rule created }
+  /v1/splits:
+    post:
+      description: Splits the authenticated user's current collection wallet balance. This endpoint accepts no request body.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string }
+      responses:
+        '202': { description: Split accepted }
+        '403': { description: KYC required }
+        '409': { description: Insufficient funds or cycle already processed }
+        '503': { description: Payment adapter is not configured }
+  /v1/transactions:
+    get:
+      responses:
+        '200': { description: Recent ledger movements }
+  /v1/kyc:
+    get:
+      responses:
+        '200': { description: Verification status }
+  /v1/kyc/session:
+    post:
+      description: Creates a Dojah EasyOnboard verification session and returns the hosted verification URL.
+      responses:
+        '200': { description: Verification session started }
+        '409': { description: User is already verified }
+        '503': { description: Dojah sandbox credentials or widget are not configured }
+  /v1/collection-account:
+    post:
+      description: Opens a HePaid wallet funding account for a KYC verified user. Identity is passed to HePaid and not stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identity_type, identity_number]
+              properties:
+                identity_type: { type: string, enum: [Bvn, Nin] }
+                identity_number: { type: string, pattern: '^[0-9]{11}$' }
+      responses:
+        '201': { description: Collection account created }
+        '403': { description: Identity verification required }
+  /webhooks/hepaid:
+    post:
+      security: []
+      description: Accepts signed HePaid wallet credit and transfer events. Signature uses the raw body.
+      responses:
+        '200': { description: Event recorded idempotently }
+        '401': { description: Invalid signature }
+  /webhooks/dojah:
+    post:
+      security: []
+      description: Accepts Dojah EasyOnboard outcomes after verifying the raw body HMAC signature.
+      responses:
+        '200': { description: KYC event recorded idempotently }
+        '401': { description: Invalid signature }
+  /internal/transfers/process:
+    post:
+      security: []
+      description: Worker endpoint authorized with TRANSFER_WORKER_TOKEN. Dispatches pending transfers to HePaid.
+      responses:
+        '200': { description: Pending transfer batch handled }
+        '401': { description: Worker token required }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

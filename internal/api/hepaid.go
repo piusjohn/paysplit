@@ -339,7 +339,7 @@ func (a *API) ProcessTransfers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	processed := 0
-	for i := 0; i < pending && i < 50; i++ {
+	for i := 0; i < pending && i < 1; i++ {
 		if err := a.processOneTransfer(r); err != nil {
 			processed++
 			continue

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -34,6 +35,10 @@ type API struct {
 	validate *validator.Validate
 	jwtKey   []byte
 }
+
+//go:embed openapi.yaml
+var openAPISpec embed.FS
+
 type contextKey string
 
 const userKey contextKey = "user_id"
@@ -50,7 +55,7 @@ func (a *API) Health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 func (a *API) OpenAPI(w http.ResponseWriter, _ *http.Request) {
-	data, err := os.ReadFile("openapi.yaml")
+	data, err := openAPISpec.ReadFile("openapi.yaml")
 	if err != nil {
 		fail(w, 500, "OpenAPI spec unavailable")
 		return

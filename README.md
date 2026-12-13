@@ -4,18 +4,16 @@ Go API scaffold using Go 1.22, chi, pgx, PostgreSQL and goose migrations. Money 
 
 ## Local setup
 
-Install Go 1.22+, PostgreSQL, and the Goose CLI. Create a local database and export the variables below. Never commit `.env` or provider secrets.
+Install Go 1.22+ and PostgreSQL. Create a local database and set the variables below. Never commit `.env` or provider secrets.
 
 ```sh
-export DATABASE_URL='postgres://localhost/paysplit?sslmode=disable'
-export JWT_SECRET="$(openssl rand -base64 48)"
-export PII_ENCRYPTION_KEY="$(openssl rand -base64 48)"
-go install github.com/pressly/goose/v3/cmd/goose@v3.24.1
-goose -dir migrations postgres "$DATABASE_URL" up
+set -a
+source .env
+set +a
 go run ./cmd/api
 ```
 
-The service listens on Render's `PORT` (or `:8080` locally). `GET /health` is a health check and `GET /openapi.yaml` serves the hand-written contract. Go does not load `.env` automatically; before running locally, use `set -a; source .env; set +a`. Required runtime variables: `DATABASE_URL`, `JWT_SECRET` (32+ bytes), and `PII_ENCRYPTION_KEY` (32+ bytes). ZeptoMail settings are `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `PUBLIC_API_URL`.
+The service listens on the host-provided `PORT` (or defaults to `:8080` locally) and applies Goose migrations on startup. `GET /health` is a health check and `GET /openapi.yaml` serves the hand-written contract. Go does not load `.env` automatically; before running locally, use `set -a; source .env; set +a`. Required runtime variables: `DATABASE_URL`, `JWT_SECRET` (32+ bytes), and `PII_ENCRYPTION_KEY` (32+ bytes). ZeptoMail settings are `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `PUBLIC_API_URL`.
 
 ## API
 
@@ -58,6 +56,6 @@ go vet ./...
 
 PostgreSQL-backed split integration tests are in `internal/api/split_integration_test.go`. They create and drop an isolated schema and apply the Goose migration. Set `TEST_DATABASE_URL` to a disposable, direct (non-pooled) PostgreSQL database URL with schema creation and extension permissions to run them; without it, those integration cases are skipped. Never point this variable at a production database.
 
-The Docker entrypoint runs Goose migrations before starting the API. `render.yaml` describes the free Render web service; connect the repository, supply the unsynced environment values, and deploy. Render free web services can spin down after inactivity, so the first request after idle can be delayed.
+`vercel.json` configures the Go build. Import the repository into Vercel, select the free Hobby plan, and add the required environment values. The API runs migrations when it starts.
 
 See [TOOL_CHOICES.md](TOOL_CHOICES.md) for the stack and integration status.

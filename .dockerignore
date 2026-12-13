@@ -1,8 +1,0 @@
-.env
-.env.*
-.git
-.github
-.codex
-.agents
-*.test
-coverage.out

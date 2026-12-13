@@ -11,7 +11,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/piusjohn/paysplit/internal/api"
+	"github.com/piusjohn/paysplit/migrations"
+	"github.com/pressly/goose/v3"
 )
 
 func main() {
@@ -28,10 +31,13 @@ func main() {
 	if err := pool.Ping(ctx); err != nil {
 		log.Fatal(err)
 	}
+	if err := runMigrations(ctx, pool); err != nil {
+		log.Fatalf("database migrations failed: %v", err)
+	}
 
 	service := api.New(pool)
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(20*time.Second))
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(55*time.Second))
 	r.Get("/health", service.Health)
 	r.Get("/openapi.yaml", service.OpenAPI)
 	r.Route("/v1", func(r chi.Router) {
@@ -79,6 +85,16 @@ func main() {
 	if err := server.Shutdown(shutdown); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+}
+
+func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
+	if err := goose.SetDialect("postgres"); err != nil {
+		return err
+	}
+	goose.SetBaseFS(migrations.FS)
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	return goose.UpContext(ctx, db, ".")
 }
 
 func env(k, fallback string) string {
