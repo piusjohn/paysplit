@@ -22,9 +22,9 @@ import (
 const dojahSandboxURL = "https://sandbox.dojah.io"
 
 func dojahCredentials() (string, string) {
-	secret := strings.TrimSpace(os.Getenv("DOJAH_SECRET_KEY"))
+	secret := strings.TrimSpace(os.Getenv("DOJAH_API_KEY"))
 	if secret == "" {
-		secret = strings.TrimSpace(os.Getenv("DOJAH_API_KEY"))
+		secret = strings.TrimSpace(os.Getenv("DOJAH_SECRET_KEY"))
 	}
 	return secret, strings.TrimSpace(os.Getenv("DOJAH_APP_ID"))
 }
@@ -66,6 +66,21 @@ func dojahCall(ctx context.Context, method, path string, body any) (json.RawMess
 		return nil, err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		var providerError struct {
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(data, &providerError)
+		code := strings.TrimSpace(providerError.Code)
+		if code == "" {
+			code = strings.TrimSpace(providerError.Error)
+		}
+		if len(code) > 80 {
+			code = code[:80]
+		}
+		if code != "" {
+			return nil, fmt.Errorf("Dojah request failed with status %d (code: %s)", response.StatusCode, code)
+		}
 		return nil, fmt.Errorf("Dojah request failed with status %d", response.StatusCode)
 	}
 	return data, nil
