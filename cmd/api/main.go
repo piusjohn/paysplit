@@ -38,6 +38,7 @@ func main() {
 	service := api.New(pool)
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer, middleware.Timeout(55*time.Second))
+	r.Get("/", service.App)
 	r.Get("/health", service.Health)
 	r.Get("/openapi.yaml", service.OpenAPI)
 	r.Route("/v1", func(r chi.Router) {

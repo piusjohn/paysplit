@@ -39,6 +39,9 @@ type API struct {
 //go:embed openapi.yaml
 var openAPISpec embed.FS
 
+//go:embed app.html
+var appPage []byte
+
 type contextKey string
 
 const userKey contextKey = "user_id"
@@ -53,6 +56,12 @@ func New(db *pgxpool.Pool) *API {
 }
 func (a *API) Health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]string{"status": "ok"})
+}
+func (a *API) App(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(appPage)
 }
 func (a *API) OpenAPI(w http.ResponseWriter, _ *http.Request) {
 	data, err := openAPISpec.ReadFile("openapi.yaml")

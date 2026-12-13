@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10271f">
+  <title>PaySplit · API test console</title>
+  <style>
+    :root{color-scheme:light;--ink:#15251f;--muted:#65766e;--line:#dce5df;--paper:#f4f7f4;--card:#fff;--green:#176b4b;--green2:#e5f3ec;--red:#a33232;--amber:#856016;--shadow:0 12px 34px #18362a0c}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:9px;padding:10px 14px;background:var(--green);color:white;font-weight:650}button.secondary{background:#edf3ef;color:var(--ink);border:1px solid var(--line)}button.danger{background:#fff0f0;color:var(--red);border:1px solid #f0d6d6}button:disabled{opacity:.55;cursor:wait}a{color:var(--green)}.wrap{max-width:1180px;margin:auto;padding:28px 20px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:24px}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border-radius:13px;background:var(--green);color:white;display:grid;place-items:center;font-size:21px;font-weight:800}.brand h1{font-size:21px;line-height:1.15;margin:0}.brand p{color:var(--muted);margin:4px 0 0;font-size:13px}.status{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px}.dot{width:8px;height:8px;background:#aab7b0;border-radius:50%}.dot.on{background:#24a06b}.layout{display:grid;grid-template-columns:330px 1fr;gap:18px;align-items:start}.stack{display:grid;gap:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:19px;box-shadow:var(--shadow)}h2{font-size:16px;margin:0 0 4px}.hint{font-size:13px;color:var(--muted);margin:0 0 15px}.field{display:grid;gap:6px;margin:11px 0}.field label{font-size:13px;font-weight:650}.field input,.field select{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.actions{display:flex;flex-wrap:wrap;gap:8px}.auth{display:grid;gap:8px}.auth button{width:100%}.auth input{padding:10px 11px;border:1px solid var(--line);border-radius:8px}.token-state{font-size:12px;color:var(--muted);margin-top:10px}.main{display:grid;gap:16px}.dashboard{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.metric{border:1px solid var(--line);border-radius:11px;padding:12px;background:#fbfdfb}.metric span{display:block;color:var(--muted);font-size:12px}.metric strong{font-size:15px;overflow-wrap:anywhere}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.result{background:#101b17;color:#d8f0e3;border-radius:11px;padding:14px;min-height:130px;max-height:460px;overflow:auto;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.notice{padding:11px 13px;border-radius:9px;background:var(--green2);color:#245b43;font-size:13px;margin:0 0 14px}.warning{background:#fff6e4;color:#725415}.error{background:#fff0f0;color:var(--red)}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:650}.tiny{font-size:12px;color:var(--muted)}.footer{padding-top:4px;color:var(--muted);font-size:12px}.hide{display:none!important}
+    @media(max-width:850px){.layout{grid-template-columns:1fr}.dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}.top{align-items:flex-start}.grid2{grid-template-columns:1fr}}@media(max-width:480px){.wrap{padding:18px 12px 40px}.card{padding:15px}.top{flex-direction:column}.row{flex-direction:column;align-items:stretch}}
+  </style>
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <div class="brand"><div class="mark">P</div><div><h1>PaySplit test console</h1><p>Small browser client for exercising the deployed API</p></div></div>
+    <div class="status"><span id="dot" class="dot"></span><span id="apiStatus">Checking API…</span> · <a href="/openapi.yaml" target="_blank" rel="noreferrer">OpenAPI</a></div>
+  </header>
+  <div class="layout">
+    <aside class="stack">
+      <section class="card">
+        <h2>Account</h2><p class="hint">Create a test account or sign in. Token stays in this browser tab.</p>
+        <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" placeholder="you@example.com"></div>
+        <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="12" placeholder="At least 12 characters"></div>
+        <div class="auth"><button id="register">Create account</button><button id="login" class="secondary">Sign in</button><button id="logout" class="danger">Sign out</button></div>
+        <div class="token-state" id="authState">Not signed in</div>
+      </section>
+      <section class="card">
+        <h2>Verification & collection</h2><p class="hint">KYC and HePaid sandbox actions. Identity number is sent once and not saved here.</p>
+        <div class="actions"><button data-action="kyc" class="protected">Start Dojah KYC</button><button data-action="kyc-status" class="secondary protected">Check KYC</button></div>
+        <div class="field"><label for="identityType">Identity type</label><select id="identityType"><option value="Bvn">BVN</option><option value="Nin">NIN</option></select></div>
+        <div class="field"><label for="identityNumber">11-digit identity number</label><input id="identityNumber" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="Test identity from sandbox"></div>
+        <button data-action="collection" class="protected">Create collection account</button>
+        <p class="tiny" style="margin:12px 0 0">The API blocks collection account creation until KYC is verified. No real money should be used.</p>
+      </section>
+    </aside>
+    <section class="main">
+      <section class="card">
+        <h2>Account overview</h2><p class="hint">Refresh these lists after creating wallets, beneficiaries, or rules.</p>
+        <div class="dashboard"><div class="metric"><span>Signed-in user</span><strong id="metricEmail">—</strong></div><div class="metric"><span>KYC</span><strong id="metricKyc">—</strong></div><div class="metric"><span>Wallets</span><strong id="metricWallets">—</strong></div><div class="metric"><span>Rules</span><strong id="metricRules">—</strong></div></div>
+        <div class="actions" style="margin-top:14px"><button data-action="refresh" class="secondary protected">Refresh overview</button><button data-action="transactions" class="secondary protected">Load transactions</button></div>
+      </section>
+      <div class="grid2">
+        <section class="card"><h2>Savings wallet</h2><p class="hint">Create another savings destination.</p><div class="field"><label for="walletName">Wallet name</label><input id="walletName" maxlength="80" placeholder="Emergency fund"></div><button data-action="wallet" class="protected">Create wallet</button></section>
+        <section class="card"><h2>Beneficiary</h2><p class="hint">Account number is encrypted by the API; list response shows last four only.</p><div class="field"><label for="beneficiaryName">Name</label><input id="beneficiaryName" maxlength="100" placeholder="Beneficiary name"></div><div class="field"><label for="accountNumber">10-digit account number</label><input id="accountNumber" inputmode="numeric" maxlength="10" autocomplete="off"></div><div class="field"><label for="bankCode">Bank code</label><input id="bankCode" placeholder="Sandbox bank code"></div><button data-action="beneficiary" class="protected">Add beneficiary</button></section>
+      </div>
+      <div class="grid2">
+        <section class="card"><h2>Split rule</h2><p class="hint">Choose a savings wallet or beneficiary from your loaded lists.</p><div class="field"><label for="destination">Destination</label><select id="destination"><option value="">Load wallets / beneficiaries first</option></select></div><div class="row"><div class="field"><label for="ruleKind">Type</label><select id="ruleKind"><option value="fixed">Fixed amount (kobo)</option><option value="percentage">Percentage (basis points)</option></select></div><div class="field"><label for="ruleValue">Value</label><input id="ruleValue" type="number" min="1" step="1" placeholder="e.g. 100000"></div></div><div class="field"><label for="rulePosition">Order</label><input id="rulePosition" type="number" min="0" value="0"></div><button data-action="rule" class="protected">Add rule</button></section>
+        <section class="card"><h2>Manual split</h2><p class="hint">Splits the collection wallet's current unallocated balance. It does not accept income from this page.</p><div class="notice warning">Needs a funded collection wallet and valid rules. Transfers remain pending until the worker processes them.</div><button data-action="split" class="protected">Run manual split</button></section>
+      </div>
+      <section class="card"><h2>Latest response</h2><p class="hint">API result or actionable error appears here.</p><div id="notice" class="notice hide"></div><pre id="result" class="result">Sign in, then choose an action. Response data is shown here.</pre></section>
+      <div class="footer">Test console only. Uses the same origin as the API; it does not store secrets or identity numbers. Do not enter real banking or identity details.</div>
+    </section>
+  </div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const tokenKey = 'paysplit_test_token';
+  let token = sessionStorage.getItem(tokenKey) || '';
+  let wallets = [];
+  let beneficiaries = [];
+  let rules = [];
+  const output = (data) => { $('result').textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2); };
+  const message = (text, kind='') => { const el=$('notice'); el.textContent=text; el.className='notice'+(kind?' '+kind:''); };
+  const syncAuth = () => { $('authState').textContent=token?'Signed in · token held in this tab':'Not signed in'; document.querySelectorAll('.protected').forEach(b=>b.disabled=!token); };
+  async function request(path, options={}) {
+    const headers = new Headers(options.headers || {});
+    if (options.body && !headers.has('Content-Type')) headers.set('Content-Type','application/json');
+    if (token) headers.set('Authorization','Bearer '+token);
+    const response = await fetch(path,{...options,headers});
+    const text = await response.text();
+    let body; try { body=text?JSON.parse(text):{status:response.statusText}; } catch { body=text; }
+    if (!response.ok) { const msg=body&&body.error?body.error:`Request failed (${response.status})`; throw new Error(`${response.status} ${msg}`); }
+    return body;
+  }
+  async function run(label, fn) {
+    document.querySelectorAll('button').forEach(b=>b.disabled=true);
+    $('notice').className='notice hide';
+    try { const data=await fn(); output(data); message(label+' succeeded.'); }
+    catch(e) { output({error:e.message}); message(e.message,'error'); }
+    finally { syncAuth(); document.querySelectorAll('button').forEach(b=>{ if(!b.classList.contains('protected')||token) b.disabled=false; }); }
+  }
+  async function auth(action) {
+    const email=$('email').value.trim(), password=$('password').value;
+    await run(action==='register'?'Registration':'Sign in', async()=>{
+      const body=await request('/v1/auth/'+action,{method:'POST',body:JSON.stringify({email,password})});
+      token=body.access_token||''; if(token) sessionStorage.setItem(tokenKey,token); syncAuth(); return body;
+    });
+    if(token) await refresh();
+  }
+  async function refresh() {
+    return run('Overview refresh', async()=>{
+      const [me,w,r,k]=await Promise.all([request('/v1/me'),request('/v1/wallets'),request('/v1/rules'),request('/v1/kyc')]);
+      wallets=w; rules=r; beneficiaries=await request('/v1/beneficiaries');
+      $('metricEmail').textContent=me.email||'—'; $('metricKyc').textContent=k.status||me.kyc_status||'—'; $('metricWallets').textContent=String(wallets.length); $('metricRules').textContent=String(rules.length);
+      fillDestinations(); return {me,kyc:k,wallets,beneficiaries,rules};
+    });
+  }
+  function fillDestinations(){const sel=$('destination');sel.replaceChildren(); for(const w of wallets.filter(x=>x.kind==='savings')){const o=document.createElement('option');o.value='wallet:'+w.id;o.textContent=`Savings · ${w.name} · ${w.id}`;sel.append(o)} for(const b of beneficiaries){const o=document.createElement('option');o.value='beneficiary:'+b.id;o.textContent=`Beneficiary · ${b.name} · ****${b.account_last4} · ${b.id}`;sel.append(o)} if(!sel.options.length){const o=document.createElement('option');o.value='';o.textContent='Create/load a savings wallet or beneficiary';sel.append(o)}}
+  $('register').onclick=()=>auth('register'); $('login').onclick=()=>auth('login');
+  $('logout').onclick=()=>run('Sign out',async()=>{try{if(token)await request('/v1/auth/logout',{method:'POST'});}finally{token='';sessionStorage.removeItem(tokenKey);syncAuth();}return {message:'Signed out on this browser tab.'};});
+  document.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>{
+    const action=button.dataset.action;
+    const tasks={
+      refresh,
+      transactions:()=>run('Transactions loaded',()=>request('/v1/transactions')),
+      'kyc-status':()=>run('KYC status loaded',()=>request('/v1/kyc')),
+      kyc:()=>run('Dojah session request',async()=>{const d=await request('/v1/kyc/session',{method:'POST'});if(d.verification_url)window.open(d.verification_url,'_blank','noopener,noreferrer');return d;}),
+      collection:()=>run('Collection account request',()=>request('/v1/collection-account',{method:'POST',body:JSON.stringify({identity_type:$('identityType').value,identity_number:$('identityNumber').value.trim()})})),
+      wallet:()=>run('Wallet creation',async()=>{const d=await request('/v1/wallets',{method:'POST',body:JSON.stringify({name:$('walletName').value.trim(),kind:'savings'})});$('walletName').value=''; await refresh();return d;}),
+      beneficiary:()=>run('Beneficiary creation',async()=>{const d=await request('/v1/beneficiaries',{method:'POST',body:JSON.stringify({name:$('beneficiaryName').value.trim(),account_number:$('accountNumber').value.trim(),bank_code:$('bankCode').value.trim()})});$('accountNumber').value='';await refresh();return d;}),
+      rule:()=>run('Rule creation',async()=>{const dest=$('destination').value;if(!dest)throw new Error('Create a savings wallet or beneficiary first.');const [type,id]=dest.split(':');const body={kind:$('ruleKind').value,value:Number($('ruleValue').value),position:Number($('rulePosition').value||0)};body[type==='wallet'?'destination_wallet_id':'beneficiary_id']=id;const d=await request('/v1/rules',{method:'POST',body:JSON.stringify(body)});await refresh();return d;}),
+      split:()=>run('Manual split',()=>request('/v1/splits',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()}}))
+    };
+    if(tasks[action]) tasks[action]();
+  });
+  fetch('/health').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(()=>{$('dot').classList.add('on');$('apiStatus').textContent='API online'}).catch(()=>{$('apiStatus').textContent='API unavailable'});
+  syncAuth(); if(token) refresh();
+})();
+</script>
+</body>
+</html>

@@ -1,6 +1,11 @@
 # PaySplit API
 
-Go API scaffold using Go 1.22, chi, pgx, PostgreSQL and goose migrations. Money uses integer kobo. Protected routes require a signed bearer JWT backed by a revocable server-side session. Passwords use Argon2id; beneficiary account numbers use AES-GCM with an external key.
+PaySplit is a Go backend for salary allocation into savings wallets and beneficiary transfers. Amounts are integer kobo. Protected endpoints require a JWT backed by a revocable database session. Passwords use Argon2id; beneficiary account numbers are encrypted with AES-GCM.
+
+**Deployed API:** <https://paysplit-six.vercel.app>
+**Health:** <https://paysplit-six.vercel.app/health>
+**OpenAPI:** <https://paysplit-six.vercel.app/openapi.yaml>
+**Browser test console:** <https://paysplit-six.vercel.app/>
 
 ## Local setup
 
@@ -14,6 +19,8 @@ go run ./cmd/api
 ```
 
 The service listens on the host-provided `PORT` (or defaults to `:8080` locally) and applies Goose migrations on startup. `GET /health` is a health check and `GET /openapi.yaml` serves the hand-written contract. Go does not load `.env` automatically; before running locally, use `set -a; source .env; set +a`. Required runtime variables: `DATABASE_URL`, `JWT_SECRET` (32+ bytes), and `PII_ENCRYPTION_KEY` (32+ bytes). ZeptoMail settings are `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `PUBLIC_API_URL`.
+
+Open `http://localhost:8080/` (or the deployed console URL above) for the minimal browser test console. It uses the same-origin API and keeps the access token in the current tab's `sessionStorage`. Use sandbox identity and account details only. It does not simulate salary deposits; the collection wallet must receive a sandbox pay-in before a split can run.
 
 ## API
 
@@ -40,11 +47,15 @@ curl -X POST http://localhost:8080/v1/auth/register \
 curl http://localhost:8080/v1/wallets -H "Authorization: Bearer $TOKEN"
 ```
 
-## Current delivery status
+## Delivery status
 
-Authentication, the split planner, PostgreSQL split transaction, HePaid wallet funding accounts and transfers, and signed, deduplicated provider event handling are implemented. Dojah sessions are created through its sandbox EasyOnboard endpoint; KYC is marked verified only from a valid signed webhook reporting a completed BVN/NIN flow with liveness. Configure a published EasyOnboard flow with liveness in Dojah and set `DOJAH_WIDGET_ID`, `DOJAH_API_KEY` (or `DOJAH_SECRET_KEY`), `DOJAH_APP_ID`, `DOJAH_WEBHOOK_SECRET`, and `DOJAH_API_BASE_URL=https://sandbox.dojah.io`. Register `POST /webhooks/dojah` with the `kyc_widget` service. Set HePaid API and webhook credentials, then register `POST /webhooks/hepaid` in the HePaid test console. Set a long random `TRANSFER_WORKER_TOKEN` and schedule authenticated POST requests to `/internal/transfers/process`.
+The Vercel deployment is live. `/health` returned `200`, database migrations ran at startup, and account registration returned `200`. The API uses Vercel environment variables; local Go does not load `.env` automatically.
 
-Automated pay-cycle scheduling, transactional notification emails, deployment, and a live API URL remain to be completed. Password reset emails require ZeptoMail environment values.
+**Dojah is not yet verified end to end.** The current `POST /v1/kyc/session` request gets HTTP `401` from Dojah. Confirm that `DOJAH_API_KEY` is the Secret key (not Public), `DOJAH_APP_ID` belongs to the same Dojah app, `DOJAH_WIDGET_ID` is a published EasyOnboard flow with NIN/BVN and liveness, and `DOJAH_API_BASE_URL` is `https://sandbox.dojah.io`. After the flow works, point the signed `kyc_widget` webhook at `https://paysplit-six.vercel.app/webhooks/dojah` and verify `GET /v1/kyc` reports `verified` after completion.
+
+**HePaid integration is implemented but still needs an end-to-end sandbox run.** Configure `HEPAID_API_KEY` and `HEPAID_WEBHOOK_SECRET`, register `https://paysplit-six.vercel.app/webhooks/hepaid`, then test collection-account provisioning, a sandbox pay-in, manual split, and the protected `/internal/transfers/process` worker. Keep all provider credentials in Vercel environment settings or ignored local `.env`.
+
+The following assessment items remain incomplete: automatic pay-cycle scheduling; update/delete endpoints for wallets, beneficiaries, and rules; transactional email notifications; and the 3–5 minute demo video. Password reset emails are also unavailable until all ZeptoMail variables are configured in Vercel.
 
 ## Running checks
 
@@ -56,6 +67,6 @@ go vet ./...
 
 PostgreSQL-backed split integration tests are in `internal/api/split_integration_test.go`. They create and drop an isolated schema and apply the Goose migration. Set `TEST_DATABASE_URL` to a disposable, direct (non-pooled) PostgreSQL database URL with schema creation and extension permissions to run them; without it, those integration cases are skipped. Never point this variable at a production database.
 
-`vercel.json` configures the Go build. Import the repository into Vercel, select the free Hobby plan, and add the required environment values. The API runs migrations when it starts.
+`vercel.json` configures the Go build. The API runs Goose migrations at startup. The live API URL is listed at the top of this README.
 
 See [TOOL_CHOICES.md](TOOL_CHOICES.md) for the stack and integration status.
