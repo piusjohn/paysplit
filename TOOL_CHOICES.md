@@ -17,7 +17,7 @@
 | Payments | HePaid sandbox | Uses HePaid wallet funding accounts, idempotent transfers from those wallets, and signed wallet-credit/transfer webhooks. No client-supplied income is accepted. |
 | Email | ZeptoMail SMTP | Reset email can use environment configured SMTP; credentials are not present in source. |
 | API docs | Handwritten `openapi.yaml` | Served at `/openapi.yaml`; import into Swagger UI/Scalar. |
-| Hosting | Render or Fly.io | Candidate host, not deployed; Neon remains the candidate managed PostgreSQL provider. |
+| Hosting | Render free web service + Neon | `render.yaml` configures the API container; the user must provide a Neon `DATABASE_URL` and link the repository to Render. |
 | Secrets | Environment / deployment secret store | `.env` ignored by git; no credentials are hardcoded. |
 
 Provider credentials are read from environment variables. Local values belong in ignored `.env`; deployment values belong in the host's secret settings. Do not put sandbox credentials in source control.
