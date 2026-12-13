@@ -4,6 +4,7 @@ info:
   version: 0.1.0
   description: Salary allocation API. All NGN monetary amounts are integer kobo.
 servers:
+  - url: https://paysplit-six.vercel.app
   - url: http://localhost:8080
 security:
   - bearerAuth: []
@@ -135,10 +136,9 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '202': { description: Split accepted }
-        '403': { description: KYC required }
-        '409': { description: Insufficient funds or cycle already processed }
-        '503': { description: Payment adapter is not configured }
+        '200': { description: Split created; beneficiary transfers may remain pending }
+        '409': { description: Idempotent request is still processing }
+        '422': { description: Collection balance is zero or split rules are invalid }
   /v1/transactions:
     get:
       responses:
@@ -149,11 +149,11 @@ paths:
         '200': { description: Verification status }
   /v1/kyc/session:
     post:
-      description: Creates a Dojah EasyOnboard verification session and returns the hosted verification URL.
+      description: Creates a reference and returns the configured Dojah EasyOnboard flow link with that reference ID.
       responses:
         '200': { description: Verification session started }
         '409': { description: User is already verified }
-        '503': { description: Dojah sandbox credentials or widget are not configured }
+        '503': { description: Published Dojah HTTPS flow link is not configured }
   /v1/collection-account:
     post:
       description: Opens a HePaid wallet funding account for a KYC verified user. Identity is passed to HePaid and not stored.
