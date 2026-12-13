@@ -96,7 +96,7 @@ func (a *API) KYCSession(w http.ResponseWriter, r *http.Request) {
 	}
 	data, err := dojahCall(r.Context(), http.MethodPost, "/api/v1/kyc/verification/initiate", body)
 	if err != nil {
-		fail(w, 502, "could not start Dojah verification")
+		fail(w, 502, "could not start Dojah verification: "+err.Error())
 		return
 	}
 	var response struct {
