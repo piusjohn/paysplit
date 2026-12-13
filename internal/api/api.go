@@ -639,7 +639,7 @@ func (a *API) CreateSplit(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err = tx.Exec(r.Context(), `
 		UPDATE idempotency_keys SET response=$1::jsonb
-		WHERE user_id=$2 AND key=$3`, responseJSON, userID(r), idempotencyKey); err != nil {
+		WHERE user_id=$2 AND key=$3`, string(responseJSON), userID(r), idempotencyKey); err != nil {
 		fail(w, 500, "could not save idempotent response")
 		return
 	}
@@ -687,10 +687,6 @@ func (a *API) KYCStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]string{"status": state})
 }
-func (a *API) KYCSession(w http.ResponseWriter, r *http.Request) {
-	fail(w, 503, "Dojah sandbox is not configured")
-}
-
 func (a *API) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email string `json:"email" validate:"required,email"`

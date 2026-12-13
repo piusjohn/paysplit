@@ -15,7 +15,7 @@ goose -dir migrations postgres "$DATABASE_URL" up
 go run ./cmd/api
 ```
 
-The service listens on `:8080`. `GET /health` is a health check, `GET /openapi.yaml` serves the hand-written contract, and Swagger UI is available at `/docs` in external tooling (for example, import the YAML into Swagger Editor). Required runtime variables: `DATABASE_URL`, `JWT_SECRET` (32+ bytes), and `PII_ENCRYPTION_KEY` (32+ bytes). ZeptoMail settings are `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `PUBLIC_API_URL`.
+The service listens on `:8080`. `GET /health` is a health check and `GET /openapi.yaml` serves the hand-written contract. Go does not load `.env` automatically; before running locally, use `set -a; source .env; set +a`. Required runtime variables: `DATABASE_URL`, `JWT_SECRET` (32+ bytes), and `PII_ENCRYPTION_KEY` (32+ bytes). ZeptoMail settings are `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `PUBLIC_API_URL`.
 
 ## API
 
@@ -26,7 +26,10 @@ The service listens on `:8080`. `GET /health` is a health check, `GET /openapi.y
 - `GET|POST /v1/beneficiaries` (account number is encrypted in Postgres; responses show last four only)
 - `GET|POST /v1/rules` (exactly one of `destination_wallet_id` or `beneficiary_id`; fixed kobo amount, or percentage in basis points; 1000 = 10%; optional nonnegative `position` controls order within each rule kind)
 - `POST /v1/splits` (no request body; requires `Idempotency-Key`; atomically splits the current collection balance, with remainder credited to the user's first-created savings wallet)
-- `GET /v1/transactions`, `GET /v1/kyc`, `POST /v1/kyc/session`
+- `GET /v1/transactions`, `GET /v1/kyc`, `POST /v1/kyc/session` (starts a Dojah EasyOnboard session and returns its hosted URL)
+- `POST /v1/collection-account` (KYC verified users provision a HePaid wallet funding account; the supplied NIN/BVN is passed to HePaid and not persisted)
+- `POST /webhooks/dojah` and `POST /webhooks/hepaid` (provider signed webhook endpoints)
+- `POST /internal/transfers/process` (worker endpoint protected by `TRANSFER_WORKER_TOKEN`; dispatches pending transfers)
 
 The split planner applies fixed rules first, then percentage rules to the remaining balance, rounding down to whole kobo. Any remainder is credited to the user's first-created savings wallet. The unique `(user_id, wallet_id, cycle_key)` database constraint is the final defense against a repeated cycle. See the `internal/split` package.
 
@@ -41,9 +44,9 @@ curl http://localhost:8080/v1/wallets -H "Authorization: Bearer $TOKEN"
 
 ## Current delivery status
 
-Authentication, database schema, input validation, the pure split planner, and a small stdlib test suite are present. **This is not yet a complete fintech integration or a deployed assessment deliverable.** The Go toolchain is not installed in the current environment, so the code could not be compiled or tests executed here.
+Authentication, the split planner, PostgreSQL split transaction, HePaid wallet funding accounts and transfers, and signed, deduplicated provider event handling are implemented. Dojah sessions are created through its sandbox EasyOnboard endpoint; KYC is marked verified only from a valid signed webhook reporting a completed BVN/NIN flow with liveness. Configure a published EasyOnboard flow with liveness in Dojah and set `DOJAH_WIDGET_ID`, `DOJAH_API_KEY` (or `DOJAH_SECRET_KEY`), `DOJAH_APP_ID`, `DOJAH_WEBHOOK_SECRET`, and `DOJAH_API_BASE_URL=https://sandbox.dojah.io`. Register `POST /webhooks/dojah` with the `kyc_widget` service. Set HePaid API and webhook credentials, then register `POST /webhooks/hepaid` in the HePaid test console. Set a long random `TRANSFER_WORKER_TOKEN` and schedule authenticated POST requests to `/internal/transfers/process`.
 
-Dojah KYC, HePaid collection accounts/transfers/webhooks, idempotent provider transfer execution, automated cycle scheduling, and notification emails are not fully wired. Password reset token creation and confirmation are implemented, but sending requires ZeptoMail SMTP environment values. The supplied HePaid docs address could not be accessed, and Dojah credentials/configuration are absent; provider code must follow their verified sandbox contracts. Do not credit a wallet from a client supplied pay-in or mark KYC verified without a signed provider callback. Deployment and live URL are not configured.
+Automated pay-cycle scheduling, transactional notification emails, deployment, and a live API URL remain to be completed. Password reset emails require ZeptoMail environment values.
 
 ## Running checks
 
@@ -52,6 +55,8 @@ gofmt -w cmd internal
 go test ./...
 go vet ./...
 ```
+
+PostgreSQL-backed split integration tests are in `internal/api/split_integration_test.go`. They create and drop an isolated schema and apply the Goose migration. Set `TEST_DATABASE_URL` to a disposable, direct (non-pooled) PostgreSQL database URL with schema creation and extension permissions to run them; without it, those integration cases are skipped. Never point this variable at a production database.
 
 Migrate with Goose before starting the API. Production deployment needs TLS, rate limiting, managed PostgreSQL, secure secret injection, backups, monitoring, and provider webhook replay protection.
 

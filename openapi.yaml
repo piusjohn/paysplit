@@ -149,8 +149,48 @@ paths:
         '200': { description: Verification status }
   /v1/kyc/session:
     post:
+      description: Creates a Dojah EasyOnboard verification session and returns the hosted verification URL.
       responses:
-        '503': { description: Dojah sandbox is not configured }
+        '200': { description: Verification session started }
+        '409': { description: User is already verified }
+        '503': { description: Dojah sandbox credentials or widget are not configured }
+  /v1/collection-account:
+    post:
+      description: Opens a HePaid wallet funding account for a KYC verified user. Identity is passed to HePaid and not stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identity_type, identity_number]
+              properties:
+                identity_type: { type: string, enum: [Bvn, Nin] }
+                identity_number: { type: string, pattern: '^[0-9]{11}$' }
+      responses:
+        '201': { description: Collection account created }
+        '403': { description: Identity verification required }
+  /webhooks/hepaid:
+    post:
+      security: []
+      description: Accepts signed HePaid wallet credit and transfer events. Signature uses the raw body.
+      responses:
+        '200': { description: Event recorded idempotently }
+        '401': { description: Invalid signature }
+  /webhooks/dojah:
+    post:
+      security: []
+      description: Accepts Dojah EasyOnboard outcomes after verifying the raw body HMAC signature.
+      responses:
+        '200': { description: KYC event recorded idempotently }
+        '401': { description: Invalid signature }
+  /internal/transfers/process:
+    post:
+      security: []
+      description: Worker endpoint authorized with TRANSFER_WORKER_TOKEN. Dispatches pending transfers to HePaid.
+      responses:
+        '200': { description: Pending transfer batch handled }
+        '401': { description: Worker token required }
 components:
   securitySchemes:
     bearerAuth:

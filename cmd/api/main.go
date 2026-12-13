@@ -53,8 +53,12 @@ func main() {
 			r.Get("/transactions", service.Transactions)
 			r.Get("/kyc", service.KYCStatus)
 			r.Post("/kyc/session", service.KYCSession)
+			r.Post("/collection-account", service.CreateCollectionAccount)
 		})
 	})
+	r.Post("/webhooks/hepaid", service.HePaidWebhook)
+	r.Post("/webhooks/dojah", service.DojahWebhook)
+	r.Post("/internal/transfers/process", service.ProcessTransfers)
 	server := &http.Server{Addr: env("HTTP_ADDR", ":8080"), Handler: r, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		log.Printf("PaySplit API listening on %s", server.Addr)
