@@ -19,6 +19,11 @@ paths:
       security: []
       responses:
         '200': { description: This OpenAPI document }
+  /reset-password:
+    get:
+      security: []
+      responses:
+        '200': { description: Password reset form }
   /v1/auth/register:
     post:
       security: []
@@ -86,6 +91,26 @@ paths:
                 kind: { type: string, enum: [savings] }
       responses:
         '201': { description: Wallet created }
+  /v1/wallets/{walletID}:
+    parameters:
+      - { in: path, name: walletID, required: true, schema: { type: string, format: uuid } }
+    get:
+      responses:
+        '200': { description: Wallet }
+        '404': { description: Wallet not found }
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 80 } } }
+      responses:
+        '200': { description: Updated savings wallet }
+    delete:
+      description: Deletes only an empty savings wallet with no ledger or rule references.
+      responses:
+        '204': { description: Wallet deleted }
+        '409': { description: Wallet has a balance or history }
   /v1/beneficiaries:
     get:
       responses:
@@ -104,6 +129,31 @@ paths:
                 bank_code: { type: string }
       responses:
         '201': { description: Encrypted beneficiary created }
+  /v1/beneficiaries/{beneficiaryID}:
+    parameters:
+      - { in: path, name: beneficiaryID, required: true, schema: { type: string, format: uuid } }
+    get:
+      responses:
+        '200': { description: Beneficiary with account last four digits only }
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                name: { type: string, maxLength: 100 }
+                account_number: { type: string, pattern: '^[0-9]{10}$' }
+                bank_code: { type: string, minLength: 3, maxLength: 10 }
+      responses:
+        '200': { description: Updated beneficiary; account number remains masked }
+    delete:
+      description: Deletes a beneficiary only when no split rule references it.
+      responses:
+        '204': { description: Beneficiary deleted }
+        '409': { description: Beneficiary is still referenced by a rule }
   /v1/rules:
     get:
       responses:
@@ -127,6 +177,35 @@ paths:
                 - required: [beneficiary_id]
       responses:
         '201': { description: Rule created }
+  /v1/rules/{ruleID}:
+    parameters:
+      - { in: path, name: ruleID, required: true, schema: { type: string, format: uuid } }
+    get:
+      responses:
+        '200': { description: Split rule }
+    put:
+      description: Replaces a rule. Exactly one owned savings wallet or beneficiary is required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, value, position, active]
+              properties:
+                destination_wallet_id: { type: string, format: uuid, nullable: true }
+                beneficiary_id: { type: string, format: uuid, nullable: true }
+                kind: { type: string, enum: [fixed, percentage] }
+                value: { type: integer, minimum: 1 }
+                position: { type: integer, minimum: 0 }
+                active: { type: boolean }
+      responses:
+        '200': { description: Updated split rule }
+    delete:
+      description: Deletes a rule only if no transfer references it.
+      responses:
+        '204': { description: Rule deleted }
+        '409': { description: Rule has transfer history }
   /v1/splits:
     post:
       description: Splits the authenticated user's current collection wallet balance. This endpoint accepts no request body.
@@ -143,10 +222,35 @@ paths:
     get:
       responses:
         '200': { description: Recent ledger movements }
+  /v1/transactions/{transactionID}:
+    parameters:
+      - { in: path, name: transactionID, required: true, schema: { type: string, format: uuid } }
+    get:
+      responses:
+        '200': { description: Transaction details suitable for a receipt }
+        '404': { description: Transaction not found }
+  /v1/transactions.csv:
+    get:
+      parameters:
+        - { in: query, name: from, schema: { type: string, format: date-time } }
+        - { in: query, name: to, schema: { type: string, format: date-time } }
+      responses:
+        '200': { description: CSV statement for up to 366 days }
+        '413': { description: Statement exceeds the 10000-row cap }
   /v1/kyc:
     get:
       responses:
         '200': { description: Verification status }
+  /v1/notifications:
+    get:
+      responses:
+        '200': { description: Latest 100 authenticated-user notifications }
+  /v1/notifications/{notificationID}/read:
+    parameters:
+      - { in: path, name: notificationID, required: true, schema: { type: string, format: uuid } }
+    post:
+      responses:
+        '204': { description: Notification marked as read }
   /v1/kyc/session:
     post:
       description: Creates a reference and returns the configured Dojah EasyOnboard flow link with that reference ID.
@@ -189,7 +293,7 @@ paths:
       security: []
       description: Worker endpoint authorized with TRANSFER_WORKER_TOKEN. Dispatches pending transfers to HePaid.
       responses:
-        '200': { description: Pending transfer batch handled }
+        '200': { description: Processes queued automatic splits, one transfer, and one notification email }
         '401': { description: Worker token required }
 components:
   securitySchemes:

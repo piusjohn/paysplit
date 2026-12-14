@@ -1,7 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -171,6 +176,21 @@ func (f *splitFixture) trigger(key, body string) *httptest.ResponseRecorder {
 	req = req.WithContext(context.WithValue(req.Context(), userKey, f.userID))
 	response := httptest.NewRecorder()
 	f.api.CreateSplit(response, req)
+	return response
+}
+
+func (f *splitFixture) hePaidWebhook(t *testing.T, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	const secret = "test-hepaid-webhook-secret"
+	t.Setenv("HEPAID_WEBHOOK_SECRET", secret)
+	timestamp := fmt.Sprintf("%d", time.Now().Unix())
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "%s.", timestamp)
+	_, _ = mac.Write(body)
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/hepaid", bytes.NewReader(body))
+	req.Header.Set("HePaid-Signature", "t="+timestamp+",v1="+hex.EncodeToString(mac.Sum(nil)))
+	response := httptest.NewRecorder()
+	f.api.HePaidWebhook(response, req)
 	return response
 }
 
@@ -418,5 +438,102 @@ func TestCreateSplitPostgresLedgerIsAppendOnly(t *testing.T) {
 	}
 	if _, err := f.db.Exec(context.Background(), `DELETE FROM ledger WHERE id=$1`, ledgerID); err == nil {
 		t.Fatal("ledger DELETE unexpectedly succeeded")
+	}
+}
+
+func TestHePaidPayinAutomaticallySplitsOncePerPaymentReference(t *testing.T) {
+	f := newSplitFixture(t, 0)
+	if _, err := f.db.Exec(context.Background(), `UPDATE wallets SET provider_ref='provider-wallet-1' WHERE id=$1`, f.collectionID); err != nil {
+		t.Fatal("set provider wallet reference")
+	}
+	makeEvent := func(eventID string) []byte {
+		body, err := json.Marshal(map[string]any{
+			"id": eventID, "type": "wallet.credited",
+			"data": map[string]any{
+				"wallet":      map[string]string{"reference": "provider-wallet-1"},
+				"transaction": map[string]any{"reference": "payment-reference-1", "amountPaid": 100_003, "fee": 3, "feePaidBy": "Recipient"},
+			},
+		})
+		if err != nil {
+			t.Fatal("encode HePaid event")
+		}
+		return body
+	}
+	first := f.hePaidWebhook(t, makeEvent("event-1"))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first webhook status = %d, body = %s", first.Code, first.Body.String())
+	}
+	second := f.hePaidWebhook(t, makeEvent("event-2"))
+	if second.Code != http.StatusOK {
+		t.Fatalf("duplicate payment webhook status = %d, body = %s", second.Code, second.Body.String())
+	}
+	var collectionBalance, savingsBalance int64
+	if err := f.db.QueryRow(context.Background(), `SELECT balance_kobo FROM wallets WHERE id=$1`, f.collectionID).Scan(&collectionBalance); err != nil {
+		t.Fatal("read collection balance")
+	}
+	if err := f.db.QueryRow(context.Background(), `SELECT balance_kobo FROM wallets WHERE id=$1`, f.savingsID).Scan(&savingsBalance); err != nil {
+		t.Fatal("read savings balance")
+	}
+	if collectionBalance != 0 || savingsBalance != 100_000 {
+		t.Fatalf("balances collection=%d savings=%d, want 0 and 100000", collectionBalance, savingsBalance)
+	}
+	var credits, splitCount, jobCount, queuedEmails int
+	if err := f.db.QueryRow(context.Background(), `SELECT count(*) FROM ledger WHERE user_id=$1 AND reference='hepaid:transaction:payment-reference-1' AND direction='credit'`, f.userID).Scan(&credits); err != nil {
+		t.Fatal("count payin credits")
+	}
+	if err := f.db.QueryRow(context.Background(), `SELECT count(*) FROM splits WHERE user_id=$1`, f.userID).Scan(&splitCount); err != nil {
+		t.Fatal("count automatic splits")
+	}
+	if err := f.db.QueryRow(context.Background(), `SELECT count(*) FROM split_jobs WHERE user_id=$1 AND payment_reference='payment-reference-1' AND status='completed'`, f.userID).Scan(&jobCount); err != nil {
+		t.Fatal("read automatic split job")
+	}
+	if err := f.db.QueryRow(context.Background(), `SELECT count(*) FROM email_outbox WHERE user_id=$1 AND event_type IN ('payin.credited','split.completed') AND status='pending'`, f.userID).Scan(&queuedEmails); err != nil {
+		t.Fatal("read notification email queue")
+	}
+	if credits != 1 || splitCount != 1 || jobCount != 1 || queuedEmails != 2 {
+		t.Fatalf("credits=%d splits=%d completed_jobs=%d queued_emails=%d, want 1, 1, 1, 2", credits, splitCount, jobCount, queuedEmails)
+	}
+}
+
+func TestHePaidFailedTransferRefundsCollectionWalletOnce(t *testing.T) {
+	f := newSplitFixture(t, 500)
+	beneficiaryID := newID()
+	if _, err := f.db.Exec(context.Background(), `INSERT INTO beneficiaries(id,user_id,name,account_ciphertext,account_last4,bank_code) VALUES($1,$2,'Test recipient',$3,'1234','001')`, beneficiaryID, f.userID, []byte("ciphertext")); err != nil {
+		t.Fatal("insert test beneficiary")
+	}
+	f.addRule(t, "fixed", 500, 0, nil, beneficiaryID)
+	response := f.trigger("failed-transfer-refund", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("split status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var transferID, key string
+	if err := f.db.QueryRow(context.Background(), `SELECT id,idempotency_key FROM transfers WHERE user_id=$1`, f.userID).Scan(&transferID, &key); err != nil {
+		t.Fatal("read pending transfer")
+	}
+	body, err := json.Marshal(map[string]any{"id": "transfer-failed-event", "type": "transfer.failed", "data": map[string]string{"reference": key, "status": "Failed", "failureReason": "sandbox rejection"}})
+	if err != nil {
+		t.Fatal("encode failed transfer event")
+	}
+	failed := f.hePaidWebhook(t, body)
+	if failed.Code != http.StatusOK {
+		t.Fatalf("failed transfer webhook status = %d, body = %s", failed.Code, failed.Body.String())
+	}
+	duplicate := f.hePaidWebhook(t, body)
+	if duplicate.Code != http.StatusOK {
+		t.Fatalf("duplicate transfer webhook status = %d, body = %s", duplicate.Code, duplicate.Body.String())
+	}
+	var collectionBalance int64
+	if err = f.db.QueryRow(context.Background(), `SELECT balance_kobo FROM wallets WHERE id=$1`, f.collectionID).Scan(&collectionBalance); err != nil {
+		t.Fatal("read refunded collection balance")
+	}
+	var refunds, statusCount int
+	if err = f.db.QueryRow(context.Background(), `SELECT count(*) FROM ledger WHERE transfer_id=$1 AND direction='credit' AND reference=$2`, transferID, "transfer-refund:"+transferID).Scan(&refunds); err != nil {
+		t.Fatal("count transfer refunds")
+	}
+	if err = f.db.QueryRow(context.Background(), `SELECT count(*) FROM transfers WHERE id=$1 AND status='failed'`, transferID).Scan(&statusCount); err != nil {
+		t.Fatal("read transfer status")
+	}
+	if collectionBalance != 500 || refunds != 1 || statusCount != 1 {
+		t.Fatalf("collection=%d refunds=%d failed_transfers=%d, want 500, 1, 1", collectionBalance, refunds, statusCount)
 	}
 }

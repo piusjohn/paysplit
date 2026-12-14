@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -37,8 +38,9 @@ func main() {
 
 	service := api.New(pool)
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Logger, middleware.Recoverer, middleware.Timeout(55*time.Second))
+	r.Use(middleware.RequestID, middleware.RealIP, middleware.RequestLogger(pathOnlyLogFormatter{}), middleware.Recoverer, middleware.Timeout(55*time.Second), cors)
 	r.Get("/", service.App)
+	r.Get("/reset-password", service.PasswordResetPage)
 	r.Get("/health", service.Health)
 	r.Get("/openapi.yaml", service.OpenAPI)
 	r.Route("/v1", func(r chi.Router) {
@@ -52,12 +54,25 @@ func main() {
 			r.Get("/me", service.Me)
 			r.Get("/wallets", service.ListWallets)
 			r.Post("/wallets", service.CreateWallet)
+			r.Get("/wallets/{walletID}", service.GetWallet)
+			r.Patch("/wallets/{walletID}", service.UpdateWallet)
+			r.Delete("/wallets/{walletID}", service.DeleteWallet)
 			r.Get("/beneficiaries", service.ListBeneficiaries)
 			r.Post("/beneficiaries", service.CreateBeneficiary)
+			r.Get("/beneficiaries/{beneficiaryID}", service.GetBeneficiary)
+			r.Patch("/beneficiaries/{beneficiaryID}", service.UpdateBeneficiary)
+			r.Delete("/beneficiaries/{beneficiaryID}", service.DeleteBeneficiary)
 			r.Get("/rules", service.ListRules)
 			r.Post("/rules", service.CreateRule)
+			r.Get("/rules/{ruleID}", service.GetRule)
+			r.Put("/rules/{ruleID}", service.UpdateRule)
+			r.Delete("/rules/{ruleID}", service.DeleteRule)
+			r.Get("/notifications", service.ListNotifications)
+			r.Post("/notifications/{notificationID}/read", service.MarkNotificationRead)
 			r.Post("/splits", service.CreateSplit)
 			r.Get("/transactions", service.Transactions)
+			r.Get("/transactions.csv", service.TransactionStatement)
+			r.Get("/transactions/{transactionID}", service.GetTransaction)
 			r.Get("/kyc", service.KYCStatus)
 			r.Post("/kyc/session", service.KYCSession)
 			r.Post("/collection-account", service.CreateCollectionAccount)
@@ -103,4 +118,42 @@ func env(k, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func cors(next http.Handler) http.Handler {
+	allowed := make(map[string]struct{})
+	for _, origin := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			allowed[origin] = struct{}{}
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			if _, ok := allowed[origin]; ok {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Add("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+				w.Header().Set("Access-Control-Max-Age", "600")
+			}
+		}
+		if r.Method == http.MethodOptions && origin != "" {
+			if _, ok := allowed[origin]; !ok {
+				http.Error(w, "origin not allowed", http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type pathOnlyLogFormatter struct{}
+
+func (pathOnlyLogFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
+	clean := r.Clone(r.Context())
+	clean.RequestURI = r.URL.EscapedPath()
+	return (&middleware.DefaultLogFormatter{Logger: log.Default(), NoColor: true}).NewLogEntry(clean)
 }

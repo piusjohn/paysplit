@@ -1,0 +1,27 @@
+name: PaySplit sandbox worker
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  process-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Process automatic splits, transfers, and notification email
+        env:
+          PAYSPLIT_API_URL: ${{ secrets.PAYSPLIT_API_URL }}
+          TRANSFER_WORKER_TOKEN: ${{ secrets.TRANSFER_WORKER_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$PAYSPLIT_API_URL"
+          test -n "$TRANSFER_WORKER_TOKEN"
+          curl --fail-with-body --silent --show-error --max-time 55 \
+            -X POST "${PAYSPLIT_API_URL%/}/internal/transfers/process" \
+            -H "Authorization: Bearer $TRANSFER_WORKER_TOKEN" \
+            -H 'Accept: application/json'

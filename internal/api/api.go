@@ -10,11 +10,13 @@ import (
 	"crypto/tls"
 	"embed"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/smtp"
 	"os"
@@ -22,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
@@ -42,7 +45,12 @@ var openAPISpec embed.FS
 //go:embed app.html
 var appPage []byte
 
+//go:embed reset.html
+var resetPage []byte
+
 type contextKey string
+
+type splitCycleContextKey struct{}
 
 const userKey contextKey = "user_id"
 
@@ -62,6 +70,13 @@ func (a *API) App(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(appPage)
+}
+func (a *API) PasswordResetPage(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(resetPage)
 }
 func (a *API) OpenAPI(w http.ResponseWriter, _ *http.Request) {
 	data, err := openAPISpec.ReadFile("openapi.yaml")
@@ -251,6 +266,55 @@ func (a *API) CreateWallet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, map[string]any{"id": id, "name": in.Name, "kind": in.Kind, "currency": "NGN", "balance_kobo": 0})
 }
 
+func (a *API) GetWallet(w http.ResponseWriter, r *http.Request) {
+	var id, name, kind, currency string
+	var balance int64
+	err := a.db.QueryRow(r.Context(), `SELECT id,name,kind,currency,balance_kobo FROM wallets WHERE id=$1 AND user_id=$2`, chi.URLParam(r, "walletID"), userID(r)).Scan(&id, &name, &kind, &currency, &balance)
+	if err == pgx.ErrNoRows {
+		fail(w, 404, "wallet not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": id, "name": name, "kind": kind, "currency": currency, "balance_kobo": balance})
+}
+
+func (a *API) UpdateWallet(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name" validate:"required,max=80"`
+	}
+	if !decode(w, r, &in) || !a.valid(w, in) {
+		return
+	}
+	var id, kind, currency string
+	var balance int64
+	err := a.db.QueryRow(r.Context(), `UPDATE wallets SET name=$1 WHERE id=$2 AND user_id=$3 AND kind='savings' RETURNING id,kind,currency,balance_kobo`, in.Name, chi.URLParam(r, "walletID"), userID(r)).Scan(&id, &kind, &currency, &balance)
+	if err == pgx.ErrNoRows {
+		fail(w, 404, "savings wallet not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": id, "name": in.Name, "kind": kind, "currency": currency, "balance_kobo": balance})
+}
+
+func (a *API) DeleteWallet(w http.ResponseWriter, r *http.Request) {
+	tag, err := a.db.Exec(r.Context(), `DELETE FROM wallets w WHERE id=$1 AND user_id=$2 AND kind='savings' AND balance_kobo=0 AND NOT EXISTS(SELECT 1 FROM ledger l WHERE l.wallet_id=w.id) AND NOT EXISTS(SELECT 1 FROM rules x WHERE x.destination_wallet_id=w.id)`, chi.URLParam(r, "walletID"), userID(r))
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		fail(w, 409, "wallet not found or cannot be deleted while it has a balance or history")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *API) CreateBeneficiary(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name    string `json:"name" validate:"required,max=100"`
@@ -308,6 +372,106 @@ func (a *API) ListBeneficiaries(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]string{"id": id, "name": name, "account_last4": last, "bank_code": bank})
 	}
 	writeJSON(w, 200, out)
+}
+
+func (a *API) GetBeneficiary(w http.ResponseWriter, r *http.Request) {
+	var id, name, last4, bank string
+	err := a.db.QueryRow(r.Context(), `SELECT id,name,account_last4,bank_code FROM beneficiaries WHERE id=$1 AND user_id=$2`, chi.URLParam(r, "beneficiaryID"), userID(r)).Scan(&id, &name, &last4, &bank)
+	if err == pgx.ErrNoRows {
+		fail(w, 404, "beneficiary not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": id, "name": name, "account_last4": last4, "bank_code": bank})
+}
+
+func (a *API) UpdateBeneficiary(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name    string `json:"name" validate:"omitempty,max=100"`
+		Account string `json:"account_number" validate:"omitempty,len=10,numeric"`
+		Bank    string `json:"bank_code" validate:"omitempty,min=3,max=10"`
+	}
+	if !decode(w, r, &in) || !a.valid(w, in) {
+		return
+	}
+	if in.Name == "" && in.Account == "" && in.Bank == "" {
+		fail(w, 422, "at least one beneficiary field is required")
+		return
+	}
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var name, last4, bank string
+	var encrypted []byte
+	err = tx.QueryRow(r.Context(), `SELECT name,account_last4,bank_code,account_ciphertext FROM beneficiaries WHERE id=$1 AND user_id=$2 FOR UPDATE`, chi.URLParam(r, "beneficiaryID"), userID(r)).Scan(&name, &last4, &bank, &encrypted)
+	if err == pgx.ErrNoRows {
+		fail(w, 404, "beneficiary not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if in.Name != "" {
+		name = in.Name
+	}
+	if in.Bank != "" {
+		bank = in.Bank
+	}
+	if in.Account != "" {
+		key := os.Getenv("PII_ENCRYPTION_KEY")
+		if len(key) < 32 {
+			fail(w, 503, "PII_ENCRYPTION_KEY is not configured")
+			return
+		}
+		keyHash := sha256.Sum256([]byte(key))
+		block, cipherErr := aes.NewCipher(keyHash[:])
+		if cipherErr != nil {
+			fail(w, 500, "encryption error")
+			return
+		}
+		gcm, cipherErr := cipher.NewGCM(block)
+		if cipherErr != nil {
+			fail(w, 500, "encryption error")
+			return
+		}
+		nonce := make([]byte, gcm.NonceSize())
+		if _, cipherErr = rand.Read(nonce); cipherErr != nil {
+			fail(w, 500, "encryption error")
+			return
+		}
+		encrypted = gcm.Seal(nonce, nonce, []byte(in.Account), []byte(userID(r)))
+		last4 = in.Account[len(in.Account)-4:]
+	}
+	_, err = tx.Exec(r.Context(), `UPDATE beneficiaries SET name=$1,bank_code=$2,account_ciphertext=$3,account_last4=$4 WHERE id=$5 AND user_id=$6`, name, bank, encrypted, last4, chi.URLParam(r, "beneficiaryID"), userID(r))
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": chi.URLParam(r, "beneficiaryID"), "name": name, "account_last4": last4, "bank_code": bank})
+}
+
+func (a *API) DeleteBeneficiary(w http.ResponseWriter, r *http.Request) {
+	tag, err := a.db.Exec(r.Context(), `DELETE FROM beneficiaries b WHERE id=$1 AND user_id=$2 AND NOT EXISTS(SELECT 1 FROM rules x WHERE x.beneficiary_id=b.id)`, chi.URLParam(r, "beneficiaryID"), userID(r))
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		fail(w, 409, "beneficiary not found or still referenced by a split rule")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) CreateRule(w http.ResponseWriter, r *http.Request) {
@@ -386,6 +550,85 @@ func (a *API) ListRules(w http.ResponseWriter, r *http.Request) {
 		out = append(out, x)
 	}
 	writeJSON(w, 200, out)
+}
+
+func (a *API) GetRule(w http.ResponseWriter, r *http.Request) {
+	var id, kind string
+	var destinationID, beneficiaryID *string
+	var value int64
+	var position int
+	var active bool
+	err := a.db.QueryRow(r.Context(), `SELECT id,destination_wallet_id,beneficiary_id,kind,value,position,active FROM rules WHERE id=$1 AND user_id=$2`, chi.URLParam(r, "ruleID"), userID(r)).Scan(&id, &destinationID, &beneficiaryID, &kind, &value, &position, &active)
+	if err == pgx.ErrNoRows {
+		fail(w, 404, "rule not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": id, "destination_wallet_id": destinationID, "beneficiary_id": beneficiaryID, "kind": kind, "value": value, "position": position, "active": active})
+}
+
+func (a *API) UpdateRule(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		DestinationWalletID *string `json:"destination_wallet_id" validate:"omitempty,uuid4"`
+		BeneficiaryID       *string `json:"beneficiary_id" validate:"omitempty,uuid4"`
+		Kind                string  `json:"kind" validate:"required,oneof=fixed percentage"`
+		Value               int64   `json:"value" validate:"gt=0"`
+		Position            *int    `json:"position" validate:"required,gte=0"`
+		Active              *bool   `json:"active" validate:"required"`
+	}
+	if !decode(w, r, &in) || !a.valid(w, in) {
+		return
+	}
+	if (in.DestinationWalletID == nil) == (in.BeneficiaryID == nil) {
+		fail(w, 422, "exactly one destination_wallet_id or beneficiary_id is required")
+		return
+	}
+	if in.Kind == "percentage" && in.Value > 10000 {
+		fail(w, 422, "percentage value uses basis points and cannot exceed 10000")
+		return
+	}
+	var destinationID, beneficiaryID any
+	if in.DestinationWalletID != nil {
+		destinationID = *in.DestinationWalletID
+	}
+	if in.BeneficiaryID != nil {
+		beneficiaryID = *in.BeneficiaryID
+	}
+	var id, kind string
+	var savedDestination, savedBeneficiary *string
+	var value int64
+	var position int
+	var active bool
+	err := a.db.QueryRow(r.Context(), `UPDATE rules SET destination_wallet_id=$1,beneficiary_id=$2,kind=$3,value=$4,position=$5,active=$6
+		WHERE id=$7 AND user_id=$8
+		AND (($1::uuid IS NOT NULL AND $2::uuid IS NULL AND EXISTS(SELECT 1 FROM wallets WHERE id=$1 AND user_id=$8 AND kind='savings'))
+		OR ($1::uuid IS NULL AND $2::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM beneficiaries WHERE id=$2 AND user_id=$8)))
+		RETURNING id,destination_wallet_id,beneficiary_id,kind,value,position,active`, destinationID, beneficiaryID, in.Kind, in.Value, *in.Position, *in.Active, chi.URLParam(r, "ruleID"), userID(r)).Scan(&id, &savedDestination, &savedBeneficiary, &kind, &value, &position, &active)
+	if err == pgx.ErrNoRows {
+		fail(w, 404, "rule or destination not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": id, "destination_wallet_id": savedDestination, "beneficiary_id": savedBeneficiary, "kind": kind, "value": value, "position": position, "active": active})
+}
+
+func (a *API) DeleteRule(w http.ResponseWriter, r *http.Request) {
+	tag, err := a.db.Exec(r.Context(), `DELETE FROM rules x WHERE id=$1 AND user_id=$2 AND NOT EXISTS(SELECT 1 FROM transfers t WHERE t.rule_id=x.id)`, chi.URLParam(r, "ruleID"), userID(r))
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		fail(w, 409, "rule not found or already used by a transfer")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *API) CreateSplit(w http.ResponseWriter, r *http.Request) {
@@ -553,6 +796,9 @@ func (a *API) CreateSplit(w http.ResponseWriter, r *http.Request) {
 
 	splitID := newID()
 	cycleKey := "manual:" + splitID
+	if automaticCycle, ok := r.Context().Value(splitCycleContextKey{}).(string); ok && automaticCycle != "" {
+		cycleKey = automaticCycle
+	}
 	_, err = tx.Exec(r.Context(), `
 		INSERT INTO splits(id,user_id,wallet_id,cycle_key,status,income_kobo)
 		VALUES($1,$2,$3,$4,'pending',$5)`, splitID, userID(r), collectionID, cycleKey, income)
@@ -627,6 +873,12 @@ func (a *API) CreateSplit(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "could not update split status")
 		return
 	}
+	if status == "completed" {
+		if _, err = tx.Exec(r.Context(), `INSERT INTO notifications(id,user_id,type,payload) VALUES($1,$2,'split.completed',jsonb_build_object('split_id',$3,'cycle_key',$4,'amount_kobo',$5))`, newID(), userID(r), splitID, cycleKey, income); err != nil {
+			fail(w, 500, "could not create split notification")
+			return
+		}
+	}
 	if _, err = tx.Exec(r.Context(), `UPDATE wallets SET balance_kobo=balance_kobo-$1 WHERE id=$2`, income, collectionID); err != nil {
 		fail(w, 500, "could not debit collection wallet")
 		return
@@ -692,6 +944,87 @@ func (a *API) Transactions(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, out)
 }
+
+func (a *API) GetTransaction(w http.ResponseWriter, r *http.Request) {
+	var id, walletID, direction, description, reference string
+	var amount int64
+	var createdAt time.Time
+	err := a.db.QueryRow(r.Context(), `SELECT id,wallet_id,amount_kobo,direction,description,reference,created_at FROM ledger WHERE id=$1 AND user_id=$2`, chi.URLParam(r, "transactionID"), userID(r)).Scan(&id, &walletID, &amount, &direction, &description, &reference, &createdAt)
+	if err == pgx.ErrNoRows {
+		fail(w, 404, "transaction not found")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"id": id, "wallet_id": walletID, "amount_kobo": amount, "direction": direction, "description": description, "reference": reference, "created_at": createdAt})
+}
+
+func (a *API) TransactionStatement(w http.ResponseWriter, r *http.Request) {
+	to := time.Now().UTC()
+	from := to.AddDate(0, -3, 0)
+	var err error
+	if value := r.URL.Query().Get("to"); value != "" {
+		to, err = time.Parse(time.RFC3339, value)
+		if err != nil {
+			fail(w, 400, "to must be RFC3339")
+			return
+		}
+	}
+	if value := r.URL.Query().Get("from"); value != "" {
+		from, err = time.Parse(time.RFC3339, value)
+		if err != nil {
+			fail(w, 400, "from must be RFC3339")
+			return
+		}
+	}
+	if !from.Before(to) || to.Sub(from) > 366*24*time.Hour {
+		fail(w, 422, "statement period must be positive and no longer than 366 days")
+		return
+	}
+	var rowCount int
+	if err = a.db.QueryRow(r.Context(), `SELECT count(*) FROM ledger WHERE user_id=$1 AND created_at >= $2 AND created_at < $3`, userID(r), from, to).Scan(&rowCount); err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if rowCount > 10000 {
+		fail(w, 413, "statement contains more than 10000 rows; request a shorter period")
+		return
+	}
+	rows, err := a.db.Query(r.Context(), `SELECT id,created_at,wallet_id,amount_kobo,direction,description,reference FROM ledger WHERE user_id=$1 AND created_at >= $2 AND created_at < $3 ORDER BY created_at`, userID(r), from, to)
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	defer rows.Close()
+	data := make([][]string, 0, rowCount+1)
+	data = append(data, []string{"transaction_id", "created_at", "wallet_id", "amount_kobo", "direction", "description", "reference"})
+	for rows.Next() {
+		var id, walletID, direction, description, reference string
+		var amount int64
+		var createdAt time.Time
+		if err = rows.Scan(&id, &createdAt, &walletID, &amount, &direction, &description, &reference); err != nil {
+			fail(w, 500, "database error")
+			return
+		}
+		if len(data) > 10000 {
+			fail(w, 413, "statement contains more than 10000 rows; request a shorter period")
+			return
+		}
+		data = append(data, []string{id, createdAt.UTC().Format(time.RFC3339), walletID, strconv.FormatInt(amount, 10), direction, description, reference})
+	}
+	if err = rows.Err(); err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="paysplit-statement.csv"`)
+	w.WriteHeader(http.StatusOK)
+	writer := csv.NewWriter(w)
+	_ = writer.WriteAll(data)
+	writer.Flush()
+}
 func (a *API) KYCStatus(w http.ResponseWriter, r *http.Request) {
 	var state string
 	err := a.db.QueryRow(r.Context(), `SELECT status FROM kyc WHERE user_id=$1`, userID(r)).Scan(&state)
@@ -701,6 +1034,46 @@ func (a *API) KYCStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]string{"status": state})
 }
+
+func (a *API) ListNotifications(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.Query(r.Context(), `SELECT id,type,payload,created_at,read_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100`, userID(r))
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	defer rows.Close()
+	type notification struct {
+		ID        string          `json:"id"`
+		Type      string          `json:"type"`
+		Payload   json.RawMessage `json:"payload"`
+		CreatedAt time.Time       `json:"created_at"`
+		ReadAt    *time.Time      `json:"read_at"`
+	}
+	out := []notification{}
+	for rows.Next() {
+		var item notification
+		if err = rows.Scan(&item.ID, &item.Type, &item.Payload, &item.CreatedAt, &item.ReadAt); err != nil {
+			fail(w, 500, "database error")
+			return
+		}
+		out = append(out, item)
+	}
+	writeJSON(w, 200, out)
+}
+
+func (a *API) MarkNotificationRead(w http.ResponseWriter, r *http.Request) {
+	tag, err := a.db.Exec(r.Context(), `UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE id=$1 AND user_id=$2`, chi.URLParam(r, "notificationID"), userID(r))
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		fail(w, 404, "notification not found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *API) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email string `json:"email" validate:"required,email"`
@@ -844,19 +1217,29 @@ func randomToken(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func sendResetEmail(to, baseURL, token string) error {
+	if baseURL == "" {
+		return errors.New("PUBLIC_API_URL is missing")
+	}
+	link := strings.TrimRight(baseURL, "/") + "/reset-password#token=" + token
+	body := "Use this one-time link within 30 minutes to reset your password:\r\n" + link + "\r\n"
+	return sendSMTPMail(to, "PaySplit password reset", body)
+}
+
+func sendSMTPMail(to, subject, body string) error {
 	host := os.Getenv("SMTP_HOST")
 	user := os.Getenv("SMTP_USERNAME")
 	pass := os.Getenv("SMTP_PASSWORD")
 	from := os.Getenv("SMTP_FROM")
-	if host == "" || user == "" || pass == "" || from == "" || baseURL == "" {
+	if host == "" || user == "" || pass == "" || from == "" || to == "" {
 		return errors.New("SMTP settings missing")
 	}
 	addr := host + ":" + envDefault(os.Getenv("SMTP_PORT"), "465")
-	conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
 		return err
@@ -875,8 +1258,7 @@ func sendResetEmail(to, baseURL, token string) error {
 	if err != nil {
 		return err
 	}
-	link := strings.TrimRight(baseURL, "/") + "/reset-password?token=" + token
-	_, err = fmt.Fprintf(w, "To: %s\r\nFrom: %s\r\nSubject: PaySplit password reset\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nUse this one-time link within 30 minutes to reset your password:\r\n%s\r\n", to, from, link)
+	_, err = fmt.Fprintf(w, "To: %s\r\nFrom: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s", to, from, subject, body)
 	if err != nil {
 		_ = w.Close()
 		return err

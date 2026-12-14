@@ -11,8 +11,8 @@
 | Validation | go-playground/validator | Struct tag validation at HTTP boundaries. |
 | Authentication | golang-jwt + Argon2id | Signed short lived sessions with DB revocation; salted password hashes. Reset tokens are random, hashed, expiring and single use. |
 | Money | `int64` kobo | No floating point money calculations. Percentage allocations round down. |
-| Scheduling | External cron | GitHub Actions or cron-job.org can invoke protected worker endpoints on a schedule. |
-| Queue | PostgreSQL transfers table | Durable transfer state with idempotency keys; a protected worker dispatches pending transfers through HePaid and signed webhooks reconcile outcomes. |
+| Scheduling | GitHub Actions scheduled workflow | A free five-minute schedule calls the protected queue worker; manual dispatch is available for demos. Configure `PAYSPLIT_API_URL` and `TRANSFER_WORKER_TOKEN` as repository secrets. |
+| Queue | PostgreSQL split jobs, transfers, and email outbox | Pay-ins create durable idempotent split jobs, transfer rows, and event email work. A protected worker advances queues; signed webhooks reconcile provider outcomes. |
 | KYC | Dojah EasyOnboard sandbox | Published hosted flow link with a per-session reference ID and signed `kyc_widget` webhook handling. |
 | Payments | HePaid sandbox | Collection funding accounts, transfer processing, and signed wallet-credit/transfer webhooks. |
 | Email | ZeptoMail SMTP | SMTP adapter for account email flows, configured through environment variables. |

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strconv"
@@ -167,6 +168,18 @@ type hePaidEvent struct {
 	Data json.RawMessage `json:"data"`
 }
 
+func hePaidPaymentReference(event hePaidEvent) (string, error) {
+	var data struct {
+		Transaction struct {
+			Reference string `json:"reference"`
+		} `json:"transaction"`
+	}
+	if err := json.Unmarshal(event.Data, &data); err != nil || data.Transaction.Reference == "" {
+		return "", fmt.Errorf("wallet credit event has no transaction reference")
+	}
+	return data.Transaction.Reference, nil
+}
+
 func (a *API) HePaidWebhook(w http.ResponseWriter, r *http.Request) {
 	secret := strings.TrimSpace(os.Getenv("HEPAID_WEBHOOK_SECRET"))
 	if secret == "" {
@@ -202,7 +215,21 @@ func (a *API) HePaidWebhook(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "could not record provider event")
 		return
 	}
-	if inserted.RowsAffected() == 0 {
+	replay := inserted.RowsAffected() == 0
+	if replay {
+		if err = tx.Commit(r.Context()); err != nil {
+			fail(w, 500, "could not commit duplicate provider event")
+			return
+		}
+		if event.Type == "wallet.credited" {
+			paymentReference, parseErr := hePaidPaymentReference(event)
+			if parseErr == nil {
+				if _, processErr := a.processSplitJob(r.Context(), paymentReference); processErr != nil {
+					fail(w, 500, "automatic split is queued for retry")
+					return
+				}
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -221,6 +248,15 @@ func (a *API) HePaidWebhook(w http.ResponseWriter, r *http.Request) {
 	if err = tx.Commit(r.Context()); err != nil {
 		fail(w, 500, "could not commit provider event")
 		return
+	}
+	if event.Type == "wallet.credited" {
+		paymentReference, parseErr := hePaidPaymentReference(event)
+		if parseErr == nil {
+			if _, processErr := a.processSplitJob(r.Context(), paymentReference); processErr != nil {
+				fail(w, 500, "automatic split is queued for retry")
+				return
+			}
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -273,7 +309,7 @@ func (a *API) applyHePaidWalletCredit(r *http.Request, tx pgx.Tx, event hePaidEv
 			Reference string `json:"reference"`
 		} `json:"wallet"`
 	}
-	if err := json.Unmarshal(event.Data, &data); err != nil || data.Wallet.Reference == "" || data.Transaction.AmountPaid <= 0 {
+	if err := json.Unmarshal(event.Data, &data); err != nil || data.Wallet.Reference == "" || data.Transaction.Reference == "" || data.Transaction.AmountPaid <= 0 || data.Transaction.Fee < 0 || data.Transaction.Fee > data.Transaction.AmountPaid {
 		return fmt.Errorf("malformed wallet credit event")
 	}
 	amount := data.Transaction.AmountPaid
@@ -288,10 +324,20 @@ func (a *API) applyHePaidWalletCredit(r *http.Request, tx pgx.Tx, event hePaidEv
 	if err != nil {
 		return err
 	}
+	ledgerReference := "hepaid:transaction:" + data.Transaction.Reference
+	tag, err := tx.Exec(r.Context(), `INSERT INTO ledger(id,user_id,wallet_id,amount_kobo,direction,description,reference) VALUES($1,$2,$3,$4,'credit','HePaid salary pay-in',$5) ON CONFLICT(reference,wallet_id,direction) DO NOTHING`, newID(), uid, walletID, amount, ledgerReference)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
 	if _, err = tx.Exec(r.Context(), `UPDATE wallets SET balance_kobo=balance_kobo+$1 WHERE id=$2`, amount, walletID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(r.Context(), `INSERT INTO ledger(id,user_id,wallet_id,amount_kobo,direction,description,reference) VALUES($1,$2,$3,$4,'credit','HePaid salary pay-in',$5)`, newID(), uid, walletID, amount, "hepaid:"+event.ID); err != nil {
+	digest := sha256.Sum256([]byte(data.Wallet.Reference + "\x00" + data.Transaction.Reference))
+	cycleKey := "hepaid:" + hex.EncodeToString(digest[:])
+	if _, err = tx.Exec(r.Context(), `INSERT INTO split_jobs(id,user_id,wallet_id,provider,payment_reference,event_id,cycle_key,idempotency_key) VALUES($1,$2,$3,'hepaid',$4,$5,$6,$7) ON CONFLICT(wallet_id,payment_reference) DO NOTHING`, newID(), uid, walletID, data.Transaction.Reference, event.ID, cycleKey, "payin:"+hex.EncodeToString(digest[:])); err != nil {
 		return err
 	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO notifications(id,user_id,type,payload) VALUES($1,$2,'payin.credited',jsonb_build_object('amount_kobo',$3,'event_id',$4))`, newID(), uid, amount, event.ID)
@@ -344,20 +390,177 @@ func (a *API) ProcessTransfers(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "worker authorization required")
 		return
 	}
-	var pending int
-	if err := a.db.QueryRow(r.Context(), `SELECT count(*) FROM transfers WHERE status='pending' OR (status='processing' AND updated_at < now()-interval '2 minutes')`).Scan(&pending); err != nil {
+	var pendingJobs, pendingTransfers int
+	if err := a.db.QueryRow(r.Context(), `SELECT count(*) FROM split_jobs WHERE status='pending' OR (status='processing' AND updated_at < now()-interval '2 minutes')`).Scan(&pendingJobs); err != nil {
 		fail(w, 500, "database error")
 		return
 	}
 	processed := 0
-	for i := 0; i < pending && i < 1; i++ {
-		if err := a.processOneTransfer(r); err != nil {
-			processed++
-			continue
+	for i := 0; i < pendingJobs && i < 10; i++ {
+		worked, err := a.processNextSplitJob(r.Context())
+		if !worked {
+			break
 		}
 		processed++
+		if err != nil {
+			break
+		}
 	}
-	writeJSON(w, 200, map[string]int{"processed": processed})
+	if err := a.db.QueryRow(r.Context(), `SELECT count(*) FROM transfers t JOIN kyc k ON k.user_id=t.user_id WHERE k.status='verified' AND (t.status='pending' OR (t.status='processing' AND t.updated_at < now()-interval '2 minutes'))`).Scan(&pendingTransfers); err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	failed := 0
+	if pendingTransfers > 0 {
+		if err := a.processOneTransfer(r); err != nil {
+			failed++
+		} else {
+			processed++
+		}
+	}
+	worked, err := a.processNextEmail(r.Context())
+	if worked {
+		processed++
+	}
+	if err != nil {
+		failed++
+	}
+	writeJSON(w, 200, map[string]int{"processed": processed, "failed": failed})
+}
+
+func (a *API) processNextEmail(ctx context.Context) (bool, error) {
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	var id, recipient, eventType string
+	var payload []byte
+	err = tx.QueryRow(ctx, `SELECT id,recipient,event_type,payload FROM email_outbox WHERE status='pending' OR (status='processing' AND updated_at<now()-interval '2 minutes') ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &recipient, &eventType, &payload)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE email_outbox SET status='processing',attempts=attempts+1,updated_at=now() WHERE id=$1`, id); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+
+	subject := "PaySplit account update"
+	switch eventType {
+	case "kyc.verified":
+		subject = "PaySplit identity verification complete"
+	case "kyc.rejected":
+		subject = "PaySplit identity verification update"
+	case "payin.credited":
+		subject = "PaySplit salary payment received"
+	case "split.completed":
+		subject = "PaySplit allocation complete"
+	case "split.failed":
+		subject = "PaySplit allocation needs attention"
+	case "transfer.succeeded":
+		subject = "PaySplit transfer complete"
+	case "transfer.failed":
+		subject = "PaySplit transfer failed"
+	}
+	body := "There is an update to your PaySplit account.\n\nEvent: " + eventType + "\nDetails: " + string(payload) + "\n"
+	err = sendSMTPMail(recipient, subject, body)
+	if err != nil {
+		message := err.Error()
+		if len(message) > 500 {
+			message = message[:500]
+		}
+		_, updateErr := a.db.Exec(ctx, `UPDATE email_outbox SET status='pending',last_error=$1,updated_at=now() WHERE id=$2`, message, id)
+		if updateErr != nil {
+			return true, updateErr
+		}
+		return true, err
+	}
+	_, err = a.db.Exec(ctx, `UPDATE email_outbox SET status='sent',last_error=NULL,sent_at=now(),updated_at=now() WHERE id=$1`, id)
+	return true, err
+}
+
+type automaticSplitJob struct {
+	ID             string
+	UserID         string
+	CycleKey       string
+	IdempotencyKey string
+}
+
+func (a *API) processNextSplitJob(ctx context.Context) (bool, error) {
+	return a.processSplitJob(ctx, "")
+}
+
+func (a *API) processSplitJob(ctx context.Context, paymentReference string) (bool, error) {
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	var job automaticSplitJob
+	query := `SELECT id,user_id,cycle_key,idempotency_key FROM split_jobs WHERE (status='pending' OR (status='processing' AND updated_at<now()-interval '2 minutes'))`
+	args := []any{}
+	if paymentReference != "" {
+		query += ` AND payment_reference=$1`
+		args = append(args, paymentReference)
+	}
+	query += ` ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`
+	err = tx.QueryRow(ctx, query, args...).Scan(&job.ID, &job.UserID, &job.CycleKey, &job.IdempotencyKey)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE split_jobs SET status='processing',attempts=attempts+1,updated_at=now() WHERE id=$1`, job.ID); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/splits", nil)
+	if err != nil {
+		return true, err
+	}
+	req.Header.Set("Idempotency-Key", job.IdempotencyKey)
+	ctx = context.WithValue(req.Context(), userKey, job.UserID)
+	ctx = context.WithValue(ctx, splitCycleContextKey{}, job.CycleKey)
+	recorder := httptest.NewRecorder()
+	a.CreateSplit(recorder, req.WithContext(ctx))
+	if recorder.Code == http.StatusOK {
+		var response struct {
+			SplitID string `json:"split_id"`
+		}
+		if err = json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || response.SplitID == "" {
+			return true, a.updateSplitJob(ctx, job.ID, "pending", "", "invalid split response")
+		}
+		return true, a.updateSplitJob(ctx, job.ID, "completed", response.SplitID, "")
+	}
+	message := strings.TrimSpace(recorder.Body.String())
+	if len(message) > 500 {
+		message = message[:500]
+	}
+	if recorder.Code >= 500 || recorder.Code == http.StatusConflict {
+		if err = a.updateSplitJob(ctx, job.ID, "pending", "", message); err != nil {
+			return true, err
+		}
+		return true, fmt.Errorf("automatic split retryable response: %d", recorder.Code)
+	}
+	if err = a.updateSplitJob(ctx, job.ID, "failed", "", message); err != nil {
+		return true, err
+	}
+	_, err = a.db.Exec(ctx, `INSERT INTO notifications(id,user_id,type,payload) VALUES($1,$2,'split.failed',jsonb_build_object('cycle_key',$3,'error',$4))`, newID(), job.UserID, job.CycleKey, message)
+	return true, err
+}
+
+func (a *API) updateSplitJob(ctx context.Context, jobID, status, splitID, message string) error {
+	_, err := a.db.Exec(ctx, `UPDATE split_jobs SET status=$1,split_id=NULLIF($2,'')::uuid,last_error=NULLIF($3,''),updated_at=now() WHERE id=$4`, status, splitID, message, jobID)
+	return err
 }
 
 func (a *API) processOneTransfer(r *http.Request) error {
@@ -453,6 +656,11 @@ func (a *API) processOneTransfer(r *http.Request) error {
 		if err = refreshSplitStatus(r.Context(), tx, splitID); err != nil {
 			return err
 		}
+		if status == "succeeded" || status == "failed" {
+			if _, err = tx.Exec(r.Context(), `INSERT INTO notifications(id,user_id,type,payload) VALUES($1,$2,$3,jsonb_build_object('transfer_reference',$4,'status',$5))`, newID(), uid, "transfer."+status, response.Reference, status); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit(r.Context())
 }
@@ -478,6 +686,9 @@ func (a *API) markTransferFailed(r *http.Request, transferID, reason string) err
 	if err = refreshSplitStatus(r.Context(), tx, splitID); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(r.Context(), `INSERT INTO notifications(id,user_id,type,payload) VALUES($1,$2,'transfer.failed',jsonb_build_object('transfer_id',$3,'reason',$4))`, newID(), uid, transferID, reason); err != nil {
+		return err
+	}
 	return tx.Commit(r.Context())
 }
 
@@ -494,7 +705,15 @@ func refundFailedTransfer(ctx context.Context, tx pgx.Tx, transferID, splitID, u
 }
 
 func refreshSplitStatus(ctx context.Context, tx pgx.Tx, splitID string) error {
-	_, err := tx.Exec(ctx, `UPDATE splits SET status=CASE WHEN EXISTS(SELECT 1 FROM transfers WHERE split_id=$1 AND status='failed') THEN 'failed' ELSE 'completed' END WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM transfers WHERE split_id=$1 AND status IN ('pending','processing'))`, splitID)
+	var uid, status string
+	err := tx.QueryRow(ctx, `UPDATE splits SET status=CASE WHEN EXISTS(SELECT 1 FROM transfers WHERE split_id=$1 AND status='failed') THEN 'failed' ELSE 'completed' END WHERE id=$1 AND status='pending' AND NOT EXISTS(SELECT 1 FROM transfers WHERE split_id=$1 AND status IN ('pending','processing')) RETURNING user_id,status`, splitID).Scan(&uid, &status)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO notifications(id,user_id,type,payload) VALUES($1,$2,$3,jsonb_build_object('split_id',$4,'status',$5))`, newID(), uid, "split."+status, splitID, status)
 	return err
 }
 

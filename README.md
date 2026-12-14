@@ -15,7 +15,7 @@ The deployed health endpoint returned `200` during the submission checks. The br
 Requirements: Go 1.22+ and PostgreSQL.
 
 1. Create a PostgreSQL database.
-2. Copy `.env.example` to `.env` and set `DATABASE_URL`, `JWT_SECRET`, and `PII_ENCRYPTION_KEY`. Use at least 32 random bytes for the latter two. Add provider values only when testing those integrations.
+2. Copy `.env.example` to `.env` and set `DATABASE_URL`, `JWT_SECRET`, and `PII_ENCRYPTION_KEY`. Use at least 32 random bytes for the latter two. Add provider values only when testing those integrations. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list of exact browser-client origins; native mobile clients do not use CORS.
 3. Start the API:
 
 ```sh
@@ -59,16 +59,17 @@ Registration creates a collection wallet and a savings wallet. Protected routes 
 | Area | Routes | Notes |
 | --- | --- | --- |
 | Authentication | `POST /v1/auth/register`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me` | Argon2id password hashes; revocable database sessions. |
-| Wallets | `GET|POST /v1/wallets` | Balances are returned in integer kobo. |
-| Beneficiaries | `GET|POST /v1/beneficiaries` | Account numbers are encrypted at rest; responses expose only the last four digits. |
-| Rules | `GET|POST /v1/rules` | Fixed kobo values or percentage basis points; exactly one wallet or beneficiary destination. |
+| Wallets | `GET|POST /v1/wallets`, `GET|PATCH|DELETE /v1/wallets/{id}` | Delete is allowed only for empty savings wallets with no ledger or rule references. |
+| Beneficiaries | `GET|POST /v1/beneficiaries`, `GET|PATCH|DELETE /v1/beneficiaries/{id}` | Account numbers are encrypted at rest; responses expose only the last four digits. Referenced beneficiaries cannot be deleted. |
+| Rules | `GET|POST /v1/rules`, `GET|PUT|DELETE /v1/rules/{id}` | Fixed kobo values or percentage basis points; exactly one wallet or beneficiary destination. Rules with transfer history cannot be deleted. |
 | Splits | `POST /v1/splits` | Requires `Idempotency-Key`; splits the collection balance within one database transaction. |
-| Ledger and KYC | `GET /v1/transactions`, `GET /v1/kyc`, `POST /v1/kyc/session` | Session returns the published Dojah flow URL with a unique reference ID. |
+| Ledger, statements, and KYC | `GET /v1/transactions`, `GET /v1/transactions/{id}`, `GET /v1/transactions.csv`, `GET /v1/kyc`, `POST /v1/kyc/session` | CSV statements cover a requested period up to 366 days. The KYC session returns the published Dojah flow URL with a unique reference ID. |
+| Notifications | `GET /v1/notifications`, `POST /v1/notifications/{id}/read` | KYC, pay-in, split, and transfer events create in-app notifications and email outbox entries. |
 | Collection account | `POST /v1/collection-account` | Provisions a HePaid funding account for a verified user. Submitted NIN/BVN is not persisted. |
 | Provider callbacks | `POST /webhooks/dojah`, `POST /webhooks/hepaid` | Signed, deduplicated webhook handlers. |
-| Transfer worker | `POST /internal/transfers/process` | Protected by `TRANSFER_WORKER_TOKEN`; dispatches pending beneficiary transfers. |
+| Worker | `POST /internal/transfers/process` | Protected by `TRANSFER_WORKER_TOKEN`; drains automatic split jobs, submits one beneficiary transfer, and sends one queued event email per call. |
 
-The split engine applies fixed rules first, then percentage rules to the remaining amount. Percentage calculations round down to whole kobo; the remainder goes to savings. Savings allocations use paired ledger entries, and beneficiary allocations create pending transfers. See [`internal/split`](internal/split).
+The split engine applies fixed rules first, then percentage rules to the remaining amount. Percentage calculations round down to whole kobo; the remainder goes to savings. Savings allocations use paired ledger entries, and beneficiary allocations create pending transfers. A HePaid pay-in is deduplicated by provider event and transaction reference, credited to the collection wallet, and queued for an automatic split using a stable payment-cycle key. The webhook attempts the split immediately; the worker retries durable pending jobs. See [`internal/split`](internal/split).
 
 The OpenAPI document is available at `/openapi.yaml` and in the repository as [`openapi.yaml`](openapi.yaml).
 
@@ -81,6 +82,24 @@ go test ./...
 ```
 
 Split planner unit tests are in `internal/split`. PostgreSQL integration tests are in `internal/api/split_integration_test.go`; set `TEST_DATABASE_URL` to a disposable direct PostgreSQL URL to run them. Without it, database-backed cases skip. Never use a production database for these tests.
+
+## Scheduled processing
+
+The repository includes [a GitHub Actions workflow](.github/workflows/paysplit-worker.yml) that invokes the worker every five minutes and supports manual runs. Add these repository secrets in GitHub Actions settings:
+
+- `PAYSPLIT_API_URL`: the deployed API origin, such as `https://paysplit-six.vercel.app`.
+- `TRANSFER_WORKER_TOKEN`: the same strong random token configured in the API deployment.
+
+The job processes queued split retries and advances the transfer and email queues. Keep the provider endpoints and credentials in the deployment secret store; use sandbox credentials only.
+
+## Short demo outline
+
+1. Register a test user and show the automatically created collection and savings wallets.
+2. Start the Dojah hosted flow and show the verified callback result.
+3. Create the HePaid collection account, fund it with a sandbox pay-in, and show the automatic split and ledger entries.
+4. Show a beneficiary transfer moving through pending to its signed callback result, then show the notification and CSV statement.
+
+The browser console is only a test client; it does not replace a recorded end-to-end sandbox demo.
 
 ## Deployment
 

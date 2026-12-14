@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reset PaySplit password</title>
+<main style="max-width:28rem;margin:4rem auto;padding:1.5rem;font:16px system-ui,sans-serif">
+  <h1>Reset your password</h1>
+  <p>Choose a new password with at least 12 characters.</p>
+  <form id="form">
+    <label for="password">New password</label><br>
+    <input id="password" type="password" minlength="12" maxlength="128" required autocomplete="new-password" style="box-sizing:border-box;width:100%;padding:.7rem;margin:.5rem 0 1rem">
+    <button style="padding:.7rem 1rem">Update password</button>
+  </form>
+  <p id="message" role="status"></p>
+</main>
+<script>
+(() => {
+  const token = new URLSearchParams(location.hash.slice(1)).get('token') || '';
+  const form = document.getElementById('form');
+  const message = document.getElementById('message');
+  if (token) history.replaceState(null, '', '/reset-password');
+  if (!token) {
+    form.hidden = true;
+    message.textContent = 'This reset link is missing its token. Request a new one.';
+    return;
+  }
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const response = await fetch('/v1/auth/password/reset/confirm', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({token, new_password: document.getElementById('password').value})
+      });
+      if (response.ok) {
+        form.hidden = true;
+        message.textContent = 'Password updated. You can now sign in.';
+      } else {
+        const result = await response.json().catch(() => ({}));
+        message.textContent = result.error || 'This reset link is invalid or expired.';
+        button.disabled = false;
+      }
+    } catch (_) {
+      message.textContent = 'Could not reach PaySplit. Try again.';
+      button.disabled = false;
+    }
+  });
+})();
+</script>
+</html>
