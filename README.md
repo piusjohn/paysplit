@@ -62,7 +62,7 @@ Registration creates a collection wallet and a savings wallet. Protected routes 
 | Wallets | `GET|POST /v1/wallets`, `GET|PATCH|DELETE /v1/wallets/{id}` | Delete is allowed only for empty savings wallets with no ledger or rule references. |
 | Beneficiaries | `GET|POST /v1/beneficiaries`, `GET|PATCH|DELETE /v1/beneficiaries/{id}` | Account numbers are encrypted at rest; responses expose only the last four digits. Referenced beneficiaries cannot be deleted. |
 | Rules | `GET|POST /v1/rules`, `GET|PUT|DELETE /v1/rules/{id}` | Fixed kobo values or percentage basis points; exactly one wallet or beneficiary destination. Rules with transfer history cannot be deleted. |
-| Splits | `POST /v1/splits` | Requires `Idempotency-Key`; splits the collection balance within one database transaction. |
+| Splits | `POST /v1/splits` | Requires `Idempotency-Key`; splits the collection balance within one database transaction and enforces the KYC per-split and daily caps below. |
 | Ledger, statements, and KYC | `GET /v1/transactions`, `GET /v1/transactions/{id}`, `GET /v1/transactions.csv`, `GET /v1/kyc`, `POST /v1/kyc/session` | CSV statements cover a requested period up to 366 days. The KYC session returns the published Dojah flow URL with a unique reference ID. |
 | Notifications | `GET /v1/notifications`, `POST /v1/notifications/{id}/read` | KYC, pay-in, split, and transfer events create in-app notifications and email outbox entries. |
 | Collection account | `POST /v1/collection-account` | Provisions a HePaid funding account for a verified user. Submitted NIN/BVN is not persisted. |
@@ -70,6 +70,10 @@ Registration creates a collection wallet and a savings wallet. Protected routes 
 | Worker | `POST /internal/transfers/process` | Protected by `TRANSFER_WORKER_TOKEN`; drains automatic split jobs, submits one beneficiary transfer, and sends one queued event email per call. |
 
 The split engine applies fixed rules first, then percentage rules to the remaining amount. Percentage calculations round down to whole kobo; the remainder goes to savings. Savings allocations use paired ledger entries, and beneficiary allocations create pending transfers. A HePaid pay-in is deduplicated by provider event and transaction reference, credited to the collection wallet, and queued for an automatic split using a stable payment-cycle key. The webhook attempts the split immediately; the worker retries durable pending jobs. See [`internal/split`](internal/split).
+
+Savings use internal ledger-backed wallets. Assessment-only split caps are ₦50,000 per split and ₦100,000 total split income per Nigeria calendar day for users who are not verified; verified users have ₦1,000,000 per split and ₦5,000,000 per day. An over-limit split is rejected before ledger changes, leaving the collection balance intact. These demo values are not regulatory guidance and must be replaced with approved policy before any real-money use.
+
+Wallet, beneficiary, rule, split, and transfer row changes also create compact audit records in `audit_log` within the same database transaction. Audit details omit beneficiary account ciphertext and provider credentials; KYC outcomes are recorded separately without retaining the full identity payload.
 
 The OpenAPI document is available at `/openapi.yaml` and in the repository as [`openapi.yaml`](openapi.yaml).
 

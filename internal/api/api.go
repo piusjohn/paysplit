@@ -54,6 +54,15 @@ type splitCycleContextKey struct{}
 
 const userKey contextKey = "user_id"
 
+// Demo-only KYC caps. Amounts are stored in kobo and are intentionally kept
+// conservative for the assessment sandbox; these are not regulatory limits.
+const (
+	unverifiedSplitLimitKobo int64 = 5_000_000   // NGN 50,000
+	unverifiedDailyLimitKobo int64 = 10_000_000  // NGN 100,000
+	verifiedSplitLimitKobo   int64 = 100_000_000 // NGN 1,000,000
+	verifiedDailyLimitKobo   int64 = 500_000_000 // NGN 5,000,000
+)
+
 type claims struct {
 	UserID string `json:"uid"`
 	jwt.RegisteredClaims
@@ -691,6 +700,32 @@ func (a *API) CreateSplit(w http.ResponseWriter, r *http.Request) {
 
 	if income == 0 {
 		fail(w, 422, "collection wallet balance is zero")
+		return
+	}
+
+	var kycStatus string
+	if err = tx.QueryRow(r.Context(), `SELECT status FROM kyc WHERE user_id=$1`, userID(r)).Scan(&kycStatus); err != nil {
+		fail(w, 500, "could not load KYC tier")
+		return
+	}
+	perSplitLimit, dailyLimit := unverifiedSplitLimitKobo, unverifiedDailyLimitKobo
+	if kycStatus == "verified" {
+		perSplitLimit, dailyLimit = verifiedSplitLimitKobo, verifiedDailyLimitKobo
+	}
+	if income > perSplitLimit {
+		fail(w, 429, "split exceeds the KYC per-transaction limit")
+		return
+	}
+	var dailySplitTotal int64
+	if err = tx.QueryRow(r.Context(), `
+		SELECT COALESCE(sum(income_kobo),0)
+		FROM splits
+		WHERE user_id=$1 AND (created_at AT TIME ZONE 'Africa/Lagos')::date = (now() AT TIME ZONE 'Africa/Lagos')::date`, userID(r)).Scan(&dailySplitTotal); err != nil {
+		fail(w, 500, "could not load daily transaction total")
+		return
+	}
+	if dailySplitTotal > dailyLimit-income {
+		fail(w, 429, "split exceeds the KYC daily limit")
 		return
 	}
 

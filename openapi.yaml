@@ -208,7 +208,7 @@ paths:
         '409': { description: Rule has transfer history }
   /v1/splits:
     post:
-      description: Splits the authenticated user's current collection wallet balance. This endpoint accepts no request body.
+      description: Splits the authenticated user's current collection wallet balance. This endpoint accepts no request body. Assessment-only KYC caps are enforced per split and against the user's total split income in the Africa/Lagos calendar day.
       parameters:
         - in: header
           name: Idempotency-Key
@@ -217,6 +217,7 @@ paths:
       responses:
         '200': { description: Split created; beneficiary transfers may remain pending }
         '409': { description: Idempotent request is still processing }
+        '429': { description: KYC per-split or daily limit exceeded; no split or ledger entries were created }
         '422': { description: Collection balance is zero or split rules are invalid }
   /v1/transactions:
     get:
