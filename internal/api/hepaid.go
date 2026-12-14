@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -432,12 +433,12 @@ func (a *API) processOneTransfer(r *http.Request) error {
 	} else if response.Status == "Failed" || response.Status == "Reversed" {
 		status = "failed"
 	}
-	tx, err := a.db.Begin(r.Context())
+	tx, err = a.db.Begin(r.Context())
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	var uid, splitID string
+	var splitID string
 	var transferAmount int64
 	err = tx.QueryRow(r.Context(), `UPDATE transfers SET status=$1,provider_ref=$2,updated_at=now() WHERE id=$3 AND status='processing' RETURNING user_id,split_id,amount_kobo`, status, response.Reference, transferID).Scan(&uid, &splitID, &transferAmount)
 	if err != nil && err != pgx.ErrNoRows {
