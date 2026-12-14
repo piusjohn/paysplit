@@ -307,17 +307,27 @@ func (a *API) applyHePaidTransferStatus(r *http.Request, tx pgx.Tx, event hePaid
 		return fmt.Errorf("malformed transfer event")
 	}
 	status := "processing"
-	if data.Status == "Succeeded" {
+	if event.Type == "transfer.succeeded" || data.Status == "Succeeded" {
 		status = "succeeded"
-	} else if data.Status == "Failed" || data.Status == "Reversed" {
+	}
+	if event.Type == "transfer.failed" || event.Type == "transfer.reversed" || data.Status == "Failed" || data.Status == "Reversed" {
 		status = "failed"
 	}
-	var uid string
-	err := tx.QueryRow(r.Context(), `UPDATE transfers SET status=$1,failure_reason=NULLIF($2,''),updated_at=now() WHERE idempotency_key=$3 AND status IN ('pending','processing') RETURNING user_id`, status, data.FailureReason, data.Reference).Scan(&uid)
+	var transferID, uid, splitID string
+	var amount int64
+	err := tx.QueryRow(r.Context(), `UPDATE transfers SET status=$1,failure_reason=NULLIF($2,''),updated_at=now() WHERE idempotency_key=$3 AND status IN ('pending','processing') RETURNING id,user_id,split_id,amount_kobo`, status, data.FailureReason, data.Reference).Scan(&transferID, &uid, &splitID, &amount)
 	if err == pgx.ErrNoRows {
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if status == "failed" {
+		if err = refundFailedTransfer(r.Context(), tx, transferID, splitID, uid, amount); err != nil {
+			return err
+		}
+	}
+	if err = refreshSplitStatus(r.Context(), tx, splitID); err != nil {
 		return err
 	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO notifications(id,user_id,type,payload) VALUES($1,$2,$3,jsonb_build_object('transfer_reference',$4,'status',$5))`, newID(), uid, "transfer."+status, data.Reference, status)
@@ -422,12 +432,68 @@ func (a *API) processOneTransfer(r *http.Request) error {
 	} else if response.Status == "Failed" || response.Status == "Reversed" {
 		status = "failed"
 	}
-	_, err = a.db.Exec(r.Context(), `UPDATE transfers SET status=$1,provider_ref=$2,updated_at=now() WHERE id=$3 AND status='processing'`, status, response.Reference, transferID)
-	return err
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	var uid, splitID string
+	var transferAmount int64
+	err = tx.QueryRow(r.Context(), `UPDATE transfers SET status=$1,provider_ref=$2,updated_at=now() WHERE id=$3 AND status='processing' RETURNING user_id,split_id,amount_kobo`, status, response.Reference, transferID).Scan(&uid, &splitID, &transferAmount)
+	if err != nil && err != pgx.ErrNoRows {
+		return err
+	}
+	if err == nil {
+		if status == "failed" {
+			if err = refundFailedTransfer(r.Context(), tx, transferID, splitID, uid, transferAmount); err != nil {
+				return err
+			}
+		}
+		if err = refreshSplitStatus(r.Context(), tx, splitID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(r.Context())
 }
 
 func (a *API) markTransferFailed(r *http.Request, transferID, reason string) error {
-	_, err := a.db.Exec(r.Context(), `UPDATE transfers SET status='failed',failure_reason=$1,updated_at=now() WHERE id=$2 AND status='processing'`, reason, transferID)
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	var uid, splitID string
+	var amount int64
+	err = tx.QueryRow(r.Context(), `UPDATE transfers SET status='failed',failure_reason=$1,updated_at=now() WHERE id=$2 AND status='processing' RETURNING user_id,split_id,amount_kobo`, reason, transferID).Scan(&uid, &splitID, &amount)
+	if err == pgx.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = refundFailedTransfer(r.Context(), tx, transferID, splitID, uid, amount); err != nil {
+		return err
+	}
+	if err = refreshSplitStatus(r.Context(), tx, splitID); err != nil {
+		return err
+	}
+	return tx.Commit(r.Context())
+}
+
+func refundFailedTransfer(ctx context.Context, tx pgx.Tx, transferID, splitID, uid string, amount int64) error {
+	var collectionID string
+	if err := tx.QueryRow(ctx, `SELECT wallet_id FROM splits WHERE id=$1 FOR UPDATE`, splitID).Scan(&collectionID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE wallets SET balance_kobo=balance_kobo+$1 WHERE id=$2 AND user_id=$3`, amount, collectionID, uid); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO ledger(id,user_id,wallet_id,split_id,transfer_id,amount_kobo,direction,description,reference) VALUES($1,$2,$3,$4,$5,$6,'credit','Failed beneficiary transfer refund',$7)`, newID(), uid, collectionID, splitID, transferID, amount, "transfer-refund:"+transferID)
+	return err
+}
+
+func refreshSplitStatus(ctx context.Context, tx pgx.Tx, splitID string) error {
+	_, err := tx.Exec(ctx, `UPDATE splits SET status=CASE WHEN EXISTS(SELECT 1 FROM transfers WHERE split_id=$1 AND status='failed') THEN 'failed' ELSE 'completed' END WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM transfers WHERE split_id=$1 AND status IN ('pending','processing'))`, splitID)
 	return err
 }
 
