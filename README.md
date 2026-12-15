@@ -65,7 +65,7 @@ Registration creates a collection wallet and a savings wallet. Protected routes 
 | Splits | `POST /v1/splits` | Requires `Idempotency-Key`; splits the collection balance within one database transaction and enforces the KYC per-split and daily caps below. |
 | Ledger, statements, and KYC | `GET /v1/transactions`, `GET /v1/transactions/{id}`, `GET /v1/transactions.csv`, `GET /v1/kyc`, `POST /v1/kyc/session` | CSV statements cover a requested period up to 366 days. The KYC session returns the published Dojah flow URL with a unique reference ID. |
 | Notifications | `GET /v1/notifications`, `POST /v1/notifications/{id}/read` | KYC, pay-in, split, and transfer events create in-app notifications and email outbox entries. |
-| Collection account | `POST /v1/collection-account` | Provisions a HePaid funding account for a verified user. Submitted NIN/BVN is not persisted. |
+| Collection account | `GET|POST /v1/collection-account` | Gets the authenticated user's account or provisions a HePaid funding account for a verified user. Submitted NIN/BVN is not persisted. |
 | Provider callbacks | `POST /webhooks/dojah`, `POST /webhooks/hepaid` | Signed, deduplicated webhook handlers. |
 | Worker | `POST /internal/transfers/process` | Protected by `TRANSFER_WORKER_TOKEN`; drains automatic split jobs, submits one beneficiary transfer, and sends one queued event email per call. |
 
@@ -103,7 +103,9 @@ The job processes queued split retries and advances the transfer and email queue
 3. Create the HePaid collection account, fund it with a sandbox pay-in, and show the automatic split and ledger entries.
 4. Show a beneficiary transfer moving through pending to its signed callback result, then show the notification and CSV statement.
 
-The browser console is only a test client; it does not replace a recorded end-to-end sandbox demo.
+The browser console at `/` is a step-by-step API demo client; it does not replace a recorded end-to-end sandbox demo.
+
+For copyable API-only steps, see the [demo runbook](DEMO.md). It uses `curl` and does not require a frontend.
 
 ## Deployment
 

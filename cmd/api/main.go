@@ -75,6 +75,7 @@ func main() {
 			r.Get("/transactions/{transactionID}", service.GetTransaction)
 			r.Get("/kyc", service.KYCStatus)
 			r.Post("/kyc/session", service.KYCSession)
+			r.Get("/collection-account", service.GetCollectionAccount)
 			r.Post("/collection-account", service.CreateCollectionAccount)
 		})
 	})

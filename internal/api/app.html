@@ -4,120 +4,219 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10271f">
-  <title>PaySplit · API test console</title>
+  <title>PaySplit · Demo</title>
   <style>
-    :root{color-scheme:light;--ink:#15251f;--muted:#65766e;--line:#dce5df;--paper:#f4f7f4;--card:#fff;--green:#176b4b;--green2:#e5f3ec;--red:#a33232;--amber:#856016;--shadow:0 12px 34px #18362a0c}
-    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:9px;padding:10px 14px;background:var(--green);color:white;font-weight:650}button.secondary{background:#edf3ef;color:var(--ink);border:1px solid var(--line)}button.danger{background:#fff0f0;color:var(--red);border:1px solid #f0d6d6}button:disabled{opacity:.55;cursor:wait}a{color:var(--green)}.wrap{max-width:1180px;margin:auto;padding:28px 20px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:24px}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border-radius:13px;background:var(--green);color:white;display:grid;place-items:center;font-size:21px;font-weight:800}.brand h1{font-size:21px;line-height:1.15;margin:0}.brand p{color:var(--muted);margin:4px 0 0;font-size:13px}.status{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px}.dot{width:8px;height:8px;background:#aab7b0;border-radius:50%}.dot.on{background:#24a06b}.layout{display:grid;grid-template-columns:330px 1fr;gap:18px;align-items:start}.stack{display:grid;gap:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:19px;box-shadow:var(--shadow)}h2{font-size:16px;margin:0 0 4px}.hint{font-size:13px;color:var(--muted);margin:0 0 15px}.field{display:grid;gap:6px;margin:11px 0}.field label{font-size:13px;font-weight:650}.field input,.field select{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.actions{display:flex;flex-wrap:wrap;gap:8px}.auth{display:grid;gap:8px}.auth button{width:100%}.auth input{padding:10px 11px;border:1px solid var(--line);border-radius:8px}.token-state{font-size:12px;color:var(--muted);margin-top:10px}.main{display:grid;gap:16px}.dashboard{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.metric{border:1px solid var(--line);border-radius:11px;padding:12px;background:#fbfdfb}.metric span{display:block;color:var(--muted);font-size:12px}.metric strong{font-size:15px;overflow-wrap:anywhere}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.result{background:#101b17;color:#d8f0e3;border-radius:11px;padding:14px;min-height:130px;max-height:460px;overflow:auto;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.notice{padding:11px 13px;border-radius:9px;background:var(--green2);color:#245b43;font-size:13px;margin:0 0 14px}.warning{background:#fff6e4;color:#725415}.error{background:#fff0f0;color:var(--red)}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:650}.tiny{font-size:12px;color:var(--muted)}.footer{padding-top:4px;color:var(--muted);font-size:12px}.hide{display:none!important}
-    @media(max-width:850px){.layout{grid-template-columns:1fr}.dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}.top{align-items:flex-start}.grid2{grid-template-columns:1fr}}@media(max-width:480px){.wrap{padding:18px 12px 40px}.card{padding:15px}.top{flex-direction:column}.row{flex-direction:column;align-items:stretch}}
+    :root{color-scheme:light;--ink:#172820;--muted:#68776f;--line:#dce5df;--paper:#f3f6f3;--card:#fff;--green:#176b4b;--green-light:#e7f3ec;--red:#a33232;--amber:#795a13}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}button,input,select{font:inherit}button{border:0;border-radius:8px;padding:10px 14px;background:var(--green);color:white;font-weight:650;cursor:pointer}button.secondary{color:var(--ink);background:#edf2ee;border:1px solid var(--line)}button:disabled{opacity:.5;cursor:not-allowed}a{color:var(--green)}.wrap{max-width:900px;padding:28px 18px 56px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}.brand{display:flex;align-items:center;gap:12px}.mark{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--green);color:#fff;font-size:21px;font-weight:800}.brand h1{font-size:22px;line-height:1.2;margin:0}.brand p,.hint{color:var(--muted);font-size:13px;margin:4px 0 0}.status{color:var(--muted);font-size:13px}.dot{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:#aab7b0}.dot.on{background:#24a06b}.progress,.step,.card{background:var(--card);border:1px solid var(--line);border-radius:13px}.progress{padding:16px;margin-bottom:14px}.progress-line{height:7px;border-radius:10px;background:#e9efeb;overflow:hidden;margin-top:10px}.progress-line span{display:block;height:100%;width:0;background:var(--green);transition:width .2s}.step{padding:17px 18px;margin:12px 0}.step-head{display:flex;align-items:center;gap:12px}.number{flex:0 0 30px;height:30px;display:grid;place-items:center;border-radius:50%;background:#edf2ee;color:var(--muted);font-weight:700}.step-title{flex:1}.step-title h2,.card h2{font-size:16px;margin:0}.step-title p{font-size:13px;color:var(--muted);margin:2px 0 0}.badge{font-size:12px;padding:4px 9px;border-radius:999px;background:#f1f3f1;color:var(--muted);white-space:nowrap}.badge.done{background:var(--green-light);color:var(--green)}.badge.wait{background:#fff5dc;color:var(--amber)}.step-body{padding:15px 0 0 42px}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.field{display:grid;gap:5px;margin-bottom:10px}.field.full{grid-column:1/-1}.field label{font-size:13px;font-weight:650}.field input,.field select{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--ink)}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.note{padding:10px 12px;margin:10px 0;border-radius:8px;background:#f0f5f1;color:#395747;font-size:13px}.note.warn{background:#fff5dc;color:#725515}.note.error{background:#fff0f0;color:var(--red)}.out{padding:12px;border-radius:9px;background:#111c17;color:#d9efe2;white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}.card{padding:16px;margin:12px 0}.footer{font-size:12px;color:var(--muted);margin:18px 2px}.hide{display:none!important}
+    @media(max-width:600px){.wrap{padding:18px 12px 40px}.top{align-items:flex-start;flex-direction:column}.step{padding:14px}.step-body{padding-left:0}.fields{grid-template-columns:1fr}.field.full{grid-column:auto}.badge{font-size:11px}}
   </style>
 </head>
 <body>
 <main class="wrap">
   <header class="top">
-    <div class="brand"><div class="mark">P</div><div><h1>PaySplit test console</h1><p>Small browser client for exercising the deployed API</p></div></div>
-    <div class="status"><span id="dot" class="dot"></span><span id="apiStatus">Checking API…</span> · <a href="/openapi.yaml" target="_blank" rel="noreferrer">OpenAPI</a></div>
+    <div class="brand"><div class="mark">P</div><div><h1>PaySplit demo</h1><p>Follow the steps in order. This page calls the API directly.</p></div></div>
+    <div class="status"><span id="dot" class="dot"></span><span id="apiStatus">Checking API…</span> · <a href="/openapi.yaml" target="_blank" rel="noreferrer">API spec</a></div>
   </header>
-  <div class="layout">
-    <aside class="stack">
-      <section class="card">
-        <h2>Account</h2><p class="hint">Create a test account or sign in. Token stays in this browser tab.</p>
-        <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" placeholder="you@example.com"></div>
+
+  <section class="progress" aria-live="polite">
+    <strong id="progressText">0 of 7 steps complete</strong>
+    <div class="progress-line"><span id="progressBar"></span></div>
+  </section>
+
+  <section class="step" id="step1">
+    <div class="step-head"><span class="number">1</span><div class="step-title"><h2>Create an account or sign in</h2><p>Your access token stays in this browser tab.</p></div><span class="badge" id="state1">Not started</span></div>
+    <div class="step-body">
+      <div class="fields">
+        <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" placeholder="demo@example.com"></div>
         <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="12" placeholder="At least 12 characters"></div>
-        <div class="auth"><button id="register">Create account</button><button id="login" class="secondary">Sign in</button><button id="logout" class="danger">Sign out</button></div>
-        <div class="token-state" id="authState">Not signed in</div>
-      </section>
-      <section class="card">
-        <h2>Verification & collection</h2><p class="hint">KYC and HePaid sandbox actions. Identity number is sent once and not saved here.</p>
-        <div class="actions"><button data-action="kyc" class="protected">Start Dojah KYC</button><button data-action="kyc-status" class="secondary protected">Check KYC</button></div>
+      </div>
+      <div class="actions"><button id="register">Create account</button><button id="login" class="secondary">Sign in</button><button id="logout" class="secondary protected">Sign out</button></div>
+      <p class="hint" id="authState">Not signed in</p>
+    </div>
+  </section>
+
+  <section class="step" id="step2">
+    <div class="step-head"><span class="number">2</span><div class="step-title"><h2>Verify identity</h2><p>Start the hosted Dojah sandbox check and wait for its callback.</p></div><span class="badge" id="state2">Sign in first</span></div>
+    <div class="step-body">
+      <div class="actions"><button data-action="kyc" class="protected">Start Dojah check</button><button data-action="kyc-status" class="secondary protected">Check status</button></div>
+      <p class="hint" id="kycHint">The flow must return verified before you can create a collection account.</p>
+    </div>
+  </section>
+
+  <section class="step" id="step3">
+    <div class="step-head"><span class="number">3</span><div class="step-title"><h2>Add a test beneficiary</h2><p>Use bank details supplied for the HePaid sandbox only.</p></div><span class="badge" id="state3">Complete KYC first</span></div>
+    <div class="step-body">
+      <div class="fields">
+        <div class="field"><label for="beneficiaryName">Name</label><input id="beneficiaryName" maxlength="100" placeholder="Demo recipient"></div>
+        <div class="field"><label for="bankCode">Bank code</label><input id="bankCode" maxlength="10" placeholder="Sandbox bank code"></div>
+        <div class="field full"><label for="accountNumber">10-digit account number</label><input id="accountNumber" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="Sandbox test account"></div>
+      </div>
+      <button data-action="beneficiary" class="protected">Add beneficiary</button>
+    </div>
+  </section>
+
+  <section class="step" id="step4">
+    <div class="step-head"><span class="number">4</span><div class="step-title"><h2>Create a split rule</h2><p>Choose the beneficiary, then set a fixed amount in kobo.</p></div><span class="badge" id="state4">Add a beneficiary first</span></div>
+    <div class="step-body">
+      <div class="fields">
+        <div class="field"><label for="destination">Beneficiary</label><select id="destination"><option value="">No beneficiary loaded</option></select></div>
+        <div class="field"><label for="ruleValue">Fixed amount (kobo)</label><input id="ruleValue" type="number" min="1" step="1" value="500000"></div>
+      </div>
+      <button data-action="rule" class="protected">Add transfer rule</button>
+      <p class="hint">Example: 500000 kobo = ₦5,000. Unallocated remainder goes to the default savings wallet.</p>
+    </div>
+  </section>
+
+  <section class="step" id="step5">
+    <div class="step-head"><span class="number">5</span><div class="step-title"><h2>Create the salary collection account</h2><p>Enter a provider-approved sandbox BVN or NIN. It is sent to HePaid and not stored by PaySplit.</p></div><span class="badge" id="state5">Add a split rule first</span></div>
+    <div class="step-body">
+      <div class="fields">
         <div class="field"><label for="identityType">Identity type</label><select id="identityType"><option value="Bvn">BVN</option><option value="Nin">NIN</option></select></div>
-        <div class="field"><label for="identityNumber">11-digit identity number</label><input id="identityNumber" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="Test identity from sandbox"></div>
-        <button data-action="collection" class="protected">Create collection account</button>
-        <p class="tiny" style="margin:12px 0 0">The API blocks collection account creation until KYC is verified. No real money should be used.</p>
-      </section>
-    </aside>
-    <section class="main">
-      <section class="card">
-        <h2>Account overview</h2><p class="hint">Refresh these lists after creating wallets, beneficiaries, or rules.</p>
-        <div class="dashboard"><div class="metric"><span>Signed-in user</span><strong id="metricEmail">—</strong></div><div class="metric"><span>KYC</span><strong id="metricKyc">—</strong></div><div class="metric"><span>Wallets</span><strong id="metricWallets">—</strong></div><div class="metric"><span>Rules</span><strong id="metricRules">—</strong></div></div>
-        <div class="actions" style="margin-top:14px"><button data-action="refresh" class="secondary protected">Refresh overview</button><button data-action="transactions" class="secondary protected">Load transactions</button></div>
-      </section>
-      <div class="grid2">
-        <section class="card"><h2>Savings wallet</h2><p class="hint">Create another savings destination.</p><div class="field"><label for="walletName">Wallet name</label><input id="walletName" maxlength="80" placeholder="Emergency fund"></div><button data-action="wallet" class="protected">Create wallet</button></section>
-        <section class="card"><h2>Beneficiary</h2><p class="hint">Account number is encrypted by the API; list response shows last four only.</p><div class="field"><label for="beneficiaryName">Name</label><input id="beneficiaryName" maxlength="100" placeholder="Beneficiary name"></div><div class="field"><label for="accountNumber">10-digit account number</label><input id="accountNumber" inputmode="numeric" maxlength="10" autocomplete="off"></div><div class="field"><label for="bankCode">Bank code</label><input id="bankCode" placeholder="Sandbox bank code"></div><button data-action="beneficiary" class="protected">Add beneficiary</button></section>
+        <div class="field"><label for="identityNumber">11-digit sandbox identity</label><input id="identityNumber" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="Test identity only"></div>
       </div>
-      <div class="grid2">
-        <section class="card"><h2>Split rule</h2><p class="hint">Choose a savings wallet or beneficiary from your loaded lists.</p><div class="field"><label for="destination">Destination</label><select id="destination"><option value="">Load wallets / beneficiaries first</option></select></div><div class="row"><div class="field"><label for="ruleKind">Type</label><select id="ruleKind"><option value="fixed">Fixed amount (kobo)</option><option value="percentage">Percentage (basis points)</option></select></div><div class="field"><label for="ruleValue">Value</label><input id="ruleValue" type="number" min="1" step="1" placeholder="e.g. 100000"></div></div><div class="field"><label for="rulePosition">Order</label><input id="rulePosition" type="number" min="0" value="0"></div><button data-action="rule" class="protected">Add rule</button></section>
-        <section class="card"><h2>Manual split</h2><p class="hint">Splits the collection wallet's current unallocated balance. It does not accept income from this page.</p><div class="notice warning">Needs a funded collection wallet and valid rules. Transfers remain pending until the worker processes them.</div><button data-action="split" class="protected">Run manual split</button></section>
-      </div>
-      <section class="card"><h2>Latest response</h2><p class="hint">API result or actionable error appears here.</p><div id="notice" class="notice hide"></div><pre id="result" class="result">Sign in, then choose an action. Response data is shown here.</pre></section>
-      <div class="footer">Test console only. Uses the same origin as the API; it does not store secrets or identity numbers. Do not enter real banking or identity details.</div>
-    </section>
-  </div>
+      <button data-action="collection" class="protected">Create / show collection account</button>
+      <div id="accountInfo" class="note hide"></div>
+    </div>
+  </section>
+
+  <section class="step" id="step6">
+    <div class="step-head"><span class="number">6</span><div class="step-title"><h2>Send a sandbox pay-in</h2><p>Use the account above in the HePaid sandbox. The signed pay-in callback starts the split.</p></div><span class="badge" id="state6">Create the collection account first</span></div>
+    <div class="step-body">
+      <div class="note warn">Keep the pay-in within the verified demo cap: ₦1,000,000 per split and ₦5,000,000 per Nigeria calendar day. For a quick demo, use ₦100,000 or less.</div>
+      <p class="hint">Set the HePaid webhook URL to <code id="webhookURL">/webhooks/hepaid</code>. A local server needs a public HTTPS callback address.</p>
+      <button data-action="refresh" class="secondary protected">Check for pay-in</button>
+      <div class="note">To retry queued splits, transfers, and emails, run the worker from a trusted terminal. The worker token is never placed in this page.</div>
+      <pre class="out" id="workerCommand">curl -fsS -X POST "${API_BASE:-http://localhost:8080}/internal/transfers/process" \
+  -H "Authorization: Bearer ${TRANSFER_WORKER_TOKEN:?Set TRANSFER_WORKER_TOKEN in your shell}"</pre>
+      <button id="copyWorker" class="secondary">Copy worker command</button>
+    </div>
+  </section>
+
+  <section class="step" id="step7">
+    <div class="step-head"><span class="number">7</span><div class="step-title"><h2>Review the result</h2><p>Confirm ledger movements, transfer notifications, and download a statement.</p></div><span class="badge" id="state7">Waiting for a split</span></div>
+    <div class="step-body">
+      <div class="actions"><button data-action="transactions" class="secondary protected">Load transactions</button><button data-action="notifications" class="secondary protected">Load notifications</button><button id="statement" class="secondary protected">Download CSV statement</button><button data-action="manual-split" class="secondary protected">Try manual split (if balance remains)</button></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Latest API response</h2>
+    <p class="hint" id="notice">Responses and errors appear here.</p>
+    <pre id="result" class="out">Start at step 1. No credentials or identity numbers are saved by this page.</pre>
+  </section>
+  <p class="footer">Sandbox demo only. Do not use real identity or bank details. This page stores the access token in tab session storage; it never stores the worker token.</p>
 </main>
+
 <script>
 (() => {
-  const $ = (id) => document.getElementById(id);
-  const tokenKey = 'paysplit_test_token';
+  const $ = id => document.getElementById(id);
+  const tokenKey = 'paysplit_demo_token';
   let token = sessionStorage.getItem(tokenKey) || '';
-  let wallets = [];
-  let beneficiaries = [];
-  let rules = [];
-  const output = (data) => { $('result').textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2); };
-  const message = (text, kind='') => { const el=$('notice'); el.textContent=text; el.className='notice'+(kind?' '+kind:''); };
-  const syncAuth = () => { $('authState').textContent=token?'Signed in · token held in this tab':'Not signed in'; document.querySelectorAll('.protected').forEach(b=>b.disabled=!token); };
+  let data = { me:null, kyc:null, beneficiaries:[], rules:[], account:null, transactions:[], notifications:[] };
+
+  function show(value) { $('result').textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2); }
+  function note(value, error=false) { $('notice').textContent=value; $('notice').className='hint'+(error?' note error':''); }
   async function request(path, options={}) {
     const headers = new Headers(options.headers || {});
     if (options.body && !headers.has('Content-Type')) headers.set('Content-Type','application/json');
     if (token) headers.set('Authorization','Bearer '+token);
-    const response = await fetch(path,{...options,headers});
-    const text = await response.text();
-    let body; try { body=text?JSON.parse(text):{status:response.statusText}; } catch { body=text; }
-    if (!response.ok) { const msg=body&&body.error?body.error:`Request failed (${response.status})`; throw new Error(`${response.status} ${msg}`); }
+    const response=await fetch(path,{...options,headers});
+    const text=await response.text();
+    let body; try { body=text?JSON.parse(text):{}; } catch { body={message:text}; }
+    if (!response.ok) throw new Error(`${response.status} ${body.error || body.message || response.statusText}`);
     return body;
   }
-  async function run(label, fn) {
+  function badge(id, label, complete=false, waiting=false) {
+    const el=$(id); el.textContent=label; el.className='badge'+(complete?' done':waiting?' wait':'');
+  }
+  function fillBeneficiaries() {
+    const select=$('destination'); select.replaceChildren();
+    data.beneficiaries.forEach(b=>{const option=document.createElement('option');option.value=b.id;option.textContent=`${b.name} · ****${b.account_last4}`;select.append(option);});
+    if (!select.options.length) { const option=document.createElement('option');option.value='';option.textContent='Add a beneficiary first';select.append(option); }
+  }
+  function paint() {
+    const logged=!!token, verified=data.kyc?.status==='verified', hasBeneficiary=data.beneficiaries.length>0;
+    const hasRule=data.rules.length>0, hasAccount=!!data.account?.account_number;
+    const hasPayin=data.transactions.some(t=>(t.description||'').includes('HePaid salary pay-in'));
+    const hasSplit=data.transactions.some(t=>(t.description||'').includes('Split')||(t.description||'').includes('Savings'));
+    const completed=[logged,verified,hasBeneficiary,hasRule,hasAccount,hasPayin,hasSplit].filter(Boolean).length;
+    $('progressText').textContent=`${completed} of 7 steps complete`;
+    $('progressBar').style.width=`${Math.round(completed/7*100)}%`;
+    $('authState').textContent=logged?`Signed in as ${data.me?.email||'demo user'} · token held for this tab`:'Not signed in';
+    $('kycHint').textContent=data.kyc?.status?`Current KYC status: ${data.kyc.status}.`:'Complete the hosted check and wait for the signed provider callback.';
+    $('webhookURL').textContent=`${location.origin}/webhooks/hepaid`;
+    $('accountInfo').classList.toggle('hide',!hasAccount);
+    if (hasAccount) $('accountInfo').textContent=`HePaid collection account · ${data.account.account_number} · Reference ${data.account.provider_reference}`;
+    badge('state1',logged?'Account ready':'Not started',logged);
+    badge('state2',verified?'Verified':data.kyc?.status|| (logged?'Ready to start':'Sign in first'),verified,!!data.kyc?.status&&!verified);
+    badge('state3',hasBeneficiary?'Beneficiary added':verified?'Ready':'Complete KYC first',hasBeneficiary);
+    badge('state4',hasRule?'Rule added':hasBeneficiary?'Ready':'Add a beneficiary first',hasRule);
+    badge('state5',hasAccount?'Account ready':hasRule?'Ready':'Add a split rule first',hasAccount);
+    badge('state6',hasPayin?'Pay-in received':hasAccount?'Ready for pay-in':'Create the collection account first',hasPayin,hasAccount&&!hasPayin);
+    badge('state7',hasSplit?'Split recorded':'Waiting for a split',hasSplit,hasPayin&&!hasSplit);
+    document.querySelectorAll('.protected').forEach(b=>b.disabled=!logged);
+    document.querySelector('[data-action="kyc"]').disabled=!logged||verified||data.kyc?.status==='pending';
+    document.querySelector('[data-action="beneficiary"]').disabled=!logged||!verified;
+    document.querySelector('[data-action="rule"]').disabled=!logged||!hasBeneficiary;
+    document.querySelector('[data-action="collection"]').disabled=!logged||!verified||!hasRule;
+    document.querySelector('[data-action="manual-split"]').disabled=!logged||!hasAccount;
+    $('logout').disabled=!logged;
+  }
+  async function loadOverview() {
+    if (!token) { data={me:null,kyc:null,beneficiaries:[],rules:[],account:null,transactions:[],notifications:[]}; paint(); return data; }
+    const [me,kyc,wallets,beneficiaries,rules,account,transactions,notifications]=await Promise.all([
+      request('/v1/me'), request('/v1/kyc'), request('/v1/wallets'), request('/v1/beneficiaries'), request('/v1/rules'),
+      request('/v1/collection-account').catch(e=>e.message.startsWith('404 ')?null:Promise.reject(e)),
+      request('/v1/transactions'), request('/v1/notifications')
+    ]);
+    data={me,kyc,wallets,beneficiaries,rules,account,transactions,notifications}; fillBeneficiaries(); paint(); return data;
+  }
+  async function act(label, task, reload=true) {
     document.querySelectorAll('button').forEach(b=>b.disabled=true);
-    $('notice').className='notice hide';
-    try { const data=await fn(); output(data); message(label+' succeeded.'); }
-    catch(e) { output({error:e.message}); message(e.message,'error'); }
-    finally { syncAuth(); document.querySelectorAll('button').forEach(b=>{ if(!b.classList.contains('protected')||token) b.disabled=false; }); }
+    note(label+'…');
+    try {
+      const result=await task(); if(reload&&token) await loadOverview();
+      show(result); note(label+' complete.'); return result;
+    } catch(e) { show({error:e.message}); note(e.message,true); return null; }
+    finally { paint(); }
   }
-  async function auth(action) {
+  async function authenticate(action) {
     const email=$('email').value.trim(), password=$('password').value;
-    await run(action==='register'?'Registration':'Sign in', async()=>{
-      const body=await request('/v1/auth/'+action,{method:'POST',body:JSON.stringify({email,password})});
-      token=body.access_token||''; if(token) sessionStorage.setItem(tokenKey,token); syncAuth(); return body;
+    const result=await act(action==='register'?'Account creation':'Sign in',async()=>{
+      const response=await request('/v1/auth/'+action,{method:'POST',body:JSON.stringify({email,password})});
+      token=response.access_token||''; if(!token)throw new Error('API did not return an access token');
+      sessionStorage.setItem(tokenKey,token); return response;
     });
-    if(token) await refresh();
+    if(result&&token) await act('Account loaded',loadOverview,false);
   }
-  async function refresh() {
-    return run('Overview refresh', async()=>{
-      const [me,w,r,k]=await Promise.all([request('/v1/me'),request('/v1/wallets'),request('/v1/rules'),request('/v1/kyc')]);
-      wallets=w; rules=r; beneficiaries=await request('/v1/beneficiaries');
-      $('metricEmail').textContent=me.email||'—'; $('metricKyc').textContent=k.status||me.kyc_status||'—'; $('metricWallets').textContent=String(wallets.length); $('metricRules').textContent=String(rules.length);
-      fillDestinations(); return {me,kyc:k,wallets,beneficiaries,rules};
-    });
-  }
-  function fillDestinations(){const sel=$('destination');sel.replaceChildren(); for(const w of wallets.filter(x=>x.kind==='savings')){const o=document.createElement('option');o.value='wallet:'+w.id;o.textContent=`Savings · ${w.name} · ${w.id}`;sel.append(o)} for(const b of beneficiaries){const o=document.createElement('option');o.value='beneficiary:'+b.id;o.textContent=`Beneficiary · ${b.name} · ****${b.account_last4} · ${b.id}`;sel.append(o)} if(!sel.options.length){const o=document.createElement('option');o.value='';o.textContent='Create/load a savings wallet or beneficiary';sel.append(o)}}
-  $('register').onclick=()=>auth('register'); $('login').onclick=()=>auth('login');
-  $('logout').onclick=()=>run('Sign out',async()=>{try{if(token)await request('/v1/auth/logout',{method:'POST'});}finally{token='';sessionStorage.removeItem(tokenKey);syncAuth();}return {message:'Signed out on this browser tab.'};});
+  $('register').onclick=()=>authenticate('register');
+  $('login').onclick=()=>authenticate('login');
+  $('logout').onclick=()=>act('Sign out',async()=>{try{await request('/v1/auth/logout',{method:'POST'});}finally{token='';sessionStorage.removeItem(tokenKey);data={me:null,kyc:null,beneficiaries:[],rules:[],account:null,transactions:[],notifications:[]};}return {message:'Signed out'};},false);
+
   document.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>{
     const action=button.dataset.action;
     const tasks={
-      refresh,
-      transactions:()=>run('Transactions loaded',()=>request('/v1/transactions')),
-      'kyc-status':()=>run('KYC status loaded',()=>request('/v1/kyc')),
-      kyc:()=>run('Dojah session request',async()=>{const popup=window.open('about:blank','_blank');try{const d=await request('/v1/kyc/session',{method:'POST'});if(d.verification_url&&popup)popup.location=d.verification_url;else if(popup)popup.close();return d;}catch(e){if(popup)popup.close();throw e;}}),
-      collection:()=>run('Collection account request',()=>request('/v1/collection-account',{method:'POST',body:JSON.stringify({identity_type:$('identityType').value,identity_number:$('identityNumber').value.trim()})})),
-      wallet:()=>run('Wallet creation',async()=>{const d=await request('/v1/wallets',{method:'POST',body:JSON.stringify({name:$('walletName').value.trim(),kind:'savings'})});$('walletName').value=''; await refresh();return d;}),
-      beneficiary:()=>run('Beneficiary creation',async()=>{const d=await request('/v1/beneficiaries',{method:'POST',body:JSON.stringify({name:$('beneficiaryName').value.trim(),account_number:$('accountNumber').value.trim(),bank_code:$('bankCode').value.trim()})});$('accountNumber').value='';await refresh();return d;}),
-      rule:()=>run('Rule creation',async()=>{const dest=$('destination').value;if(!dest)throw new Error('Create a savings wallet or beneficiary first.');const [type,id]=dest.split(':');const body={kind:$('ruleKind').value,value:Number($('ruleValue').value),position:Number($('rulePosition').value||0)};body[type==='wallet'?'destination_wallet_id':'beneficiary_id']=id;const d=await request('/v1/rules',{method:'POST',body:JSON.stringify(body)});await refresh();return d;}),
-      split:()=>run('Manual split',()=>request('/v1/splits',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()}}))
+      'kyc':async()=>{const popup=window.open('about:blank','_blank');try{const response=await request('/v1/kyc/session',{method:'POST'});if(popup)popup.location=response.verification_url;return response;}catch(e){if(popup)popup.close();throw e;}},
+      'kyc-status':()=>request('/v1/kyc'),
+      'beneficiary':async()=>{const body={name:$('beneficiaryName').value.trim(),account_number:$('accountNumber').value.trim(),bank_code:$('bankCode').value.trim()};try{return await request('/v1/beneficiaries',{method:'POST',body:JSON.stringify(body)});}finally{$('accountNumber').value='';}},
+      'rule':()=>request('/v1/rules',{method:'POST',body:JSON.stringify({beneficiary_id:$('destination').value,kind:'fixed',value:Number($('ruleValue').value),position:0})}),
+      'collection':async()=>{const body={identity_type:$('identityType').value,identity_number:$('identityNumber').value.trim()};try{return await request('/v1/collection-account',{method:'POST',body:JSON.stringify(body)});}finally{$('identityNumber').value='';}},
+      'refresh':loadOverview,
+      'transactions':()=>request('/v1/transactions'),
+      'notifications':()=>request('/v1/notifications'),
+      'manual-split':()=>request('/v1/splits',{method:'POST',headers:{'Idempotency-Key':crypto.randomUUID()}})
     };
-    if(tasks[action]) tasks[action]();
+    if(tasks[action]) act(button.textContent.trim(),tasks[action]);
   });
-  fetch('/health').then(r=>{if(!r.ok)throw new Error();return r.json()}).then(()=>{$('dot').classList.add('on');$('apiStatus').textContent='API online'}).catch(()=>{$('apiStatus').textContent='API unavailable'});
-  syncAuth(); if(token) refresh();
+  $('statement').onclick=()=>act('Statement download',async()=>{
+    const end=new Date(), start=new Date(end.getTime()-30*24*60*60*1000), headers={Authorization:'Bearer '+token};
+    const url=`/v1/transactions.csv?from=${encodeURIComponent(start.toISOString())}&to=${encodeURIComponent(end.toISOString())}`;
+    const response=await fetch(url,{headers}); if(!response.ok)throw new Error(`${response.status} Statement download failed`);
+    const blob=await response.blob(), link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='paysplit-statement.csv';link.click();URL.revokeObjectURL(link.href);return {message:'CSV statement downloaded'};
+  },false);
+  $('copyWorker').onclick=async()=>{try{await navigator.clipboard.writeText($('workerCommand').textContent);note('Worker command copied. Run it in a trusted terminal with TRANSFER_WORKER_TOKEN set.');}catch{note('Clipboard unavailable. Select and copy the command manually.');}};
+  fetch('/health').then(r=>{if(!r.ok)throw new Error();return r.json();}).then(()=>{$('dot').classList.add('on');$('apiStatus').textContent='API online';}).catch(()=>{$('apiStatus').textContent='API unavailable';});
+  fillBeneficiaries(); paint(); if(token) act('Restoring session',loadOverview,false);
 })();
 </script>
 </body>

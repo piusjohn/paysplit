@@ -260,6 +260,11 @@ paths:
         '409': { description: User is already verified }
         '503': { description: Published Dojah HTTPS flow link is not configured }
   /v1/collection-account:
+    get:
+      description: Returns the authenticated user's provisioned collection account; account details are exposed only to its owner.
+      responses:
+        '200': { description: Collection account }
+        '404': { description: Collection account has not been created }
     post:
       description: Opens a HePaid wallet funding account for a KYC verified user. Identity is passed to HePaid and not stored.
       requestBody:

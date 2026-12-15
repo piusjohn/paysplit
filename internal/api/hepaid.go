@@ -25,6 +25,30 @@ import (
 
 const hePaidDefaultURL = "https://hepaid-be-dev-14573850302.europe-west1.run.app/v1"
 
+// GetCollectionAccount returns the authenticated user's provisioned funding
+// account so the demo client can resume after a reload without asking for
+// identity details again.
+func (a *API) GetCollectionAccount(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var walletID, providerRef, accountNumber string
+	err := a.db.QueryRow(r.Context(), `
+		SELECT id,COALESCE(provider_ref,''),COALESCE(virtual_account_number,'')
+		FROM wallets WHERE user_id=$1 AND kind='collection'`, userID(r)).Scan(&walletID, &providerRef, &accountNumber)
+	if err != nil {
+		fail(w, 500, "could not load collection account")
+		return
+	}
+	if providerRef == "" || accountNumber == "" {
+		fail(w, 404, "collection account has not been created")
+		return
+	}
+	writeJSON(w, 200, map[string]string{
+		"wallet_id":          walletID,
+		"provider_reference": providerRef,
+		"account_number":     accountNumber,
+	})
+}
+
 type hePaidEnvelope struct {
 	Success bool            `json:"success"`
 	Data    json.RawMessage `json:"data"`
@@ -89,6 +113,7 @@ func hePaidRequest(ctx *http.Request, method, path, key string, body any) (json.
 // CreateCollectionAccount opens the user's HePaid wallet and funding account.
 // Identity data is passed through to HePaid and is never written to our database.
 func (a *API) CreateCollectionAccount(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	var in struct {
 		IdentityType   string `json:"identity_type" validate:"required,oneof=Bvn Nin"`
 		IdentityNumber string `json:"identity_number" validate:"required,len=11,numeric"`
