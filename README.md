@@ -58,7 +58,7 @@ Registration creates a collection wallet and a savings wallet. Protected routes 
 
 | Area | Routes | Notes |
 | --- | --- | --- |
-| Authentication | `POST /v1/auth/register`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me` | Argon2id password hashes; revocable database sessions. |
+| Authentication | `POST /v1/auth/register`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me`, `DELETE /v1/me` | Argon2id password hashes; revocable database sessions. Account deletion requires the account email and is refused while financial history exists; audit records are anonymized. |
 | Wallets | `GET|POST /v1/wallets`, `GET|PATCH|DELETE /v1/wallets/{id}` | Delete is allowed only for empty savings wallets with no ledger or rule references. |
 | Beneficiaries | `GET|POST /v1/beneficiaries`, `GET|PATCH|DELETE /v1/beneficiaries/{id}` | Account numbers are encrypted at rest; responses expose only the last four digits. Referenced beneficiaries cannot be deleted. |
 | Rules | `GET|POST /v1/rules`, `GET|PUT|DELETE /v1/rules/{id}` | Fixed kobo values or percentage basis points; exactly one wallet or beneficiary destination. Rules with transfer history cannot be deleted. |
@@ -80,12 +80,12 @@ The OpenAPI document is available at `/openapi.yaml` and in the repository as [`
 ## Checks
 
 ```sh
-gofmt -w cmd internal
+gofmt -l cmd internal migrations
 go vet ./...
 go test ./...
 ```
 
-Split planner unit tests are in `internal/split`. PostgreSQL integration tests are in `internal/api/split_integration_test.go`; set `TEST_DATABASE_URL` to a disposable direct PostgreSQL URL to run them. Without it, database-backed cases skip. Never use a production database for these tests.
+CI runs the same checks on every push to `main` and every pull request ([`ci.yml`](.github/workflows/ci.yml)), with a disposable PostgreSQL service so the integration tests execute there as well. Split planner unit tests are in `internal/split`. PostgreSQL integration tests are in `internal/api/split_integration_test.go`; set `TEST_DATABASE_URL` to a disposable direct PostgreSQL URL to run them locally. Without it, database-backed cases skip. Never use a production database for these tests.
 
 ## Scheduled processing
 

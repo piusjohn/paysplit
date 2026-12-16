@@ -1,6 +1,7 @@
 -- +goose Up
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
+-- No extensions are required: gen_random_uuid() is built into PostgreSQL 13+,
+-- so the schema does not depend on contrib being installed or on the
+-- application role holding CREATE EXTENSION privileges.
 CREATE TABLE users (
  id uuid PRIMARY KEY, email text NOT NULL UNIQUE, password_hash bytea NOT NULL,
  password_salt bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
