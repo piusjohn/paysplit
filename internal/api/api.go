@@ -281,17 +281,25 @@ func (a *API) DeleteMe(w http.ResponseWriter, r *http.Request) {
 	for _, query := range []string{
 		`DELETE FROM notifications WHERE user_id=$1`,
 		`DELETE FROM idempotency_keys WHERE user_id=$1`,
-		`DELETE FROM audit_log WHERE user_id=$1`,
 		`DELETE FROM rules WHERE user_id=$1`,
 		`DELETE FROM beneficiaries WHERE user_id=$1`,
 		`DELETE FROM split_jobs WHERE user_id=$1`,
 		`DELETE FROM wallets WHERE user_id=$1`,
-		`DELETE FROM users WHERE id=$1`,
 	} {
 		if _, err = tx.Exec(r.Context(), query, uid); err != nil {
 			fail(w, 500, "could not delete account")
 			return
 		}
+	}
+	// Wallet deletion triggers append audit rows. Preserve those records while
+	// removing the identity link so the account row can be deleted.
+	if _, err = tx.Exec(r.Context(), `UPDATE audit_log SET user_id=NULL WHERE user_id=$1`, uid); err != nil {
+		fail(w, 500, "could not anonymize account audit records")
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `DELETE FROM users WHERE id=$1`, uid); err != nil {
+		fail(w, 500, "could not delete account")
+		return
 	}
 	if err = tx.Commit(r.Context()); err != nil {
 		fail(w, 500, "database error")
