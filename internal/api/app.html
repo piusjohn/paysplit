@@ -196,7 +196,7 @@
   document.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>{
     const action=button.dataset.action;
     const tasks={
-      'kyc':async()=>{const popup=window.open('about:blank','_blank');try{const response=await request('/v1/kyc/session',{method:'POST'});if(popup)popup.location=response.verification_url;return response;}catch(e){if(popup)popup.close();throw e;}},
+      'kyc':async()=>{const response=await request('/v1/kyc/session',{method:'POST'});window.location.assign(response.verification_url);return response;},
       'kyc-status':()=>request('/v1/kyc'),
       'beneficiary':async()=>{const body={name:$('beneficiaryName').value.trim(),account_number:$('accountNumber').value.trim(),bank_code:$('bankCode').value.trim()};try{return await request('/v1/beneficiaries',{method:'POST',body:JSON.stringify(body)});}finally{$('accountNumber').value='';}},
       'rule':()=>request('/v1/rules',{method:'POST',body:JSON.stringify({beneficiary_id:$('destination').value,kind:'fixed',value:Number($('ruleValue').value),position:0})}),
