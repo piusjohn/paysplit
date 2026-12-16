@@ -30,7 +30,7 @@
         <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" placeholder="demo@example.com"></div>
         <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="12" placeholder="At least 12 characters"></div>
       </div>
-      <div class="actions"><button id="register">Create account</button><button id="login" class="secondary">Sign in</button><button id="forgotPassword" class="secondary">Forgot password</button><button id="logout" class="secondary protected">Sign out</button></div>
+      <div class="actions"><button id="register">Create account</button><button id="login" class="secondary">Sign in</button><button id="logout" class="secondary protected">Sign out</button><button id="deleteAccount" class="secondary protected">Delete account</button></div>
       <p class="hint" id="authState">Not signed in</p>
     </div>
   </section>
@@ -192,12 +192,15 @@
   }
   $('register').onclick=()=>authenticate('register');
   $('login').onclick=()=>authenticate('login');
-  $('forgotPassword').onclick=()=>act('Password reset',async()=>{
-    const email=$('email').value.trim();
-    if(!email)throw new Error('Enter your account email first.');
-    return request('/v1/auth/password/reset/request',{method:'POST',body:JSON.stringify({email})});
-  },false);
   $('logout').onclick=()=>act('Sign out',async()=>{try{await request('/v1/auth/logout',{method:'POST'});}finally{token='';sessionStorage.removeItem(tokenKey);data={me:null,kyc:null,beneficiaries:[],rules:[],account:null,transactions:[],notifications:[]};}return {message:'Signed out'};},false);
+  $('deleteAccount').onclick=()=>act('Delete account',async()=>{
+    if(!window.confirm('Permanently delete this account? This cannot be undone.'))return {message:'Deletion cancelled'};
+    const email=window.prompt('Enter this account email to confirm deletion');
+    if(email===null)return {message:'Deletion cancelled'};
+    await request('/v1/me',{method:'DELETE',body:JSON.stringify({email})});
+    token='';sessionStorage.removeItem(tokenKey);data={me:null,kyc:null,beneficiaries:[],rules:[],account:null,transactions:[],notifications:[]};
+    return {message:'Account deleted'};
+  },false);
   document.querySelectorAll('[data-action]').forEach(button=>button.onclick=()=>{
     const action=button.dataset.action;
     const tasks={

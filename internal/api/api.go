@@ -240,6 +240,62 @@ func (a *API) Me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"id": userID(r), "email": email, "kyc_status": kyc})
 }
 
+// DeleteMe deletes an account with no financial history after the signed-in
+// user confirms ownership by entering the account email.
+func (a *API) DeleteMe(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email string `json:"email" validate:"required,email,max=254"`
+	}
+	if !decode(w, r, &in) || !a.valid(w, in) {
+		return
+	}
+	uid := userID(r)
+	tx, err := a.db.Begin(r.Context())
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var email string
+	if err = tx.QueryRow(r.Context(), `SELECT email FROM users WHERE id=$1 FOR UPDATE`, uid).Scan(&email); err != nil {
+		fail(w, 404, "account not found")
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(in.Email), email) {
+		fail(w, 400, "email does not match this account")
+		return
+	}
+	var hasHistory bool
+	err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM ledger WHERE user_id=$1) OR EXISTS(SELECT 1 FROM transfers WHERE user_id=$1) OR EXISTS(SELECT 1 FROM splits WHERE user_id=$1) OR EXISTS(SELECT 1 FROM split_jobs WHERE user_id=$1)`, uid).Scan(&hasHistory)
+	if err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	if hasHistory {
+		fail(w, 409, "account cannot be deleted while it has financial history")
+		return
+	}
+	for _, query := range []string{`DELETE FROM notifications WHERE user_id=$1`, `DELETE FROM idempotency_keys WHERE user_id=$1`, `DELETE FROM rules WHERE user_id=$1`, `DELETE FROM beneficiaries WHERE user_id=$1`, `DELETE FROM split_jobs WHERE user_id=$1`, `DELETE FROM wallets WHERE user_id=$1`} {
+		if _, err = tx.Exec(r.Context(), query, uid); err != nil {
+			fail(w, 500, "could not delete account")
+			return
+		}
+	}
+	if _, err = tx.Exec(r.Context(), `UPDATE audit_log SET user_id=NULL WHERE user_id=$1`, uid); err != nil {
+		fail(w, 500, "could not anonymize account audit records")
+		return
+	}
+	if _, err = tx.Exec(r.Context(), `DELETE FROM users WHERE id=$1`, uid); err != nil {
+		fail(w, 500, "could not delete account")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		fail(w, 500, "database error")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *API) ListWallets(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.Query(r.Context(), `SELECT id,name,kind,currency,balance_kobo FROM wallets WHERE user_id=$1 ORDER BY created_at`, userID(r))
 	if err != nil {
