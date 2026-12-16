@@ -53,7 +53,6 @@ func main() {
 			r.Post("/auth/logout", service.Logout)
 			r.Get("/me", service.Me)
 			r.Delete("/me", service.DeleteMe)
-			r.Delete("/me", service.DeleteMe)
 			r.Get("/wallets", service.ListWallets)
 			r.Post("/wallets", service.CreateWallet)
 			r.Get("/wallets/{walletID}", service.GetWallet)
