@@ -12,9 +12,10 @@ type Allocation struct {
 	Amount int64
 }
 
-// Plan computes percentage rules against gross income and fixed rules as exact
-// kobo amounts. Percentage fractions round down; the unallocated remainder stays
-// in the collection wallet. No amount can be created by rounding.
+// Plan applies fixed rules as exact kobo amounts first, then computes percentage
+// rules against the amount left over after those fixed allocations. Percentage
+// fractions round down; the unallocated remainder stays in the collection wallet.
+// No amount can be created by rounding.
 func Plan(income int64, rules []Rule) ([]Allocation, int64, error) {
 	if income <= 0 {
 		return nil, 0, errors.New("income must be positive")

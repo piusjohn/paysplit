@@ -74,6 +74,21 @@ paths:
     get:
       responses:
         '200': { description: Authenticated user and KYC status }
+    delete:
+      description: Deletes the authenticated user's account after email confirmation when no financial history exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '204': { description: Account deleted }
+        '400': { description: Email does not match the account }
+        '409': { description: Account has financial history }
   /v1/wallets:
     get:
       responses:
