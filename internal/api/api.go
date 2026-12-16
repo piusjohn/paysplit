@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -1204,6 +1205,7 @@ func (a *API) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err = sendResetEmail(in.Email, os.Getenv("PUBLIC_API_URL"), token); err != nil {
+		log.Printf("password reset email delivery failed: %v", err)
 		_, _ = a.db.Exec(r.Context(), `DELETE FROM reset_tokens WHERE token_hash=$1`, hex.EncodeToString(sum[:]))
 		fail(w, 503, "password reset email is unavailable")
 		return
@@ -1340,37 +1342,40 @@ func sendSMTPMail(to, subject, body string) error {
 	addr := host + ":" + envDefault(os.Getenv("SMTP_PORT"), "465")
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 	if err != nil {
-		return err
+		return fmt.Errorf("connect to SMTP server: %w", err)
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
 	c, err := smtp.NewClient(conn, host)
 	if err != nil {
-		return err
+		return fmt.Errorf("start SMTP session: %w", err)
 	}
 	defer c.Close()
 	if err = c.Auth(smtp.PlainAuth("", user, pass, host)); err != nil {
-		return err
+		return fmt.Errorf("SMTP authentication: %w", err)
 	}
 	if err = c.Mail(from); err != nil {
-		return err
+		return fmt.Errorf("SMTP sender rejected: %w", err)
 	}
 	if err = c.Rcpt(to); err != nil {
-		return err
+		return fmt.Errorf("SMTP recipient rejected: %w", err)
 	}
 	w, err := c.Data()
 	if err != nil {
-		return err
+		return fmt.Errorf("start SMTP message: %w", err)
 	}
 	_, err = fmt.Fprintf(w, "To: %s\r\nFrom: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s", to, from, subject, body)
 	if err != nil {
 		_ = w.Close()
-		return err
+		return fmt.Errorf("write SMTP message: %w", err)
 	}
 	if err = w.Close(); err != nil {
-		return err
+		return fmt.Errorf("send SMTP message: %w", err)
 	}
-	return c.Quit()
+	if err = c.Quit(); err != nil {
+		return fmt.Errorf("close SMTP session: %w", err)
+	}
+	return nil
 }
 func envDefault(value, fallback string) string {
 	if value != "" {
