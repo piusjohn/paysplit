@@ -118,7 +118,7 @@ func (a *API) DojahWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	verified := event.Status && strings.EqualFold(event.VerificationStatus, "Completed") &&
 		(strings.EqualFold(event.IDType, "BVN") || strings.EqualFold(event.IDType, "NIN")) && strings.Contains(strings.ToUpper(event.VerificationMode), "LIVENESS") &&
-		dojahSelfiePassed(event.Data)
+		dojahStepsPassed(event.Data)
 	newStatus, tier := "rejected", 0
 	if strings.EqualFold(event.VerificationStatus, "Pending") || strings.EqualFold(event.VerificationStatus, "Ongoing") {
 		newStatus = "pending"
@@ -126,6 +126,16 @@ func (a *API) DojahWebhook(w http.ResponseWriter, r *http.Request) {
 		newStatus, tier = "verified", 1
 	} else if strings.EqualFold(event.VerificationStatus, "Abandoned") {
 		newStatus = "unverified"
+	}
+	// A late in-progress delivery must not reopen a decision that was already
+	// made: Dojah can deliver Ongoing after a terminal outcome arrives.
+	if newStatus == "pending" && previousStatus == "rejected" {
+		if err = tx.Commit(r.Context()); err != nil {
+			fail(w, 500, "could not commit stale KYC event")
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		return
 	}
 	if _, err = tx.Exec(r.Context(), `UPDATE kyc SET status=$1,tier=$2,updated_at=now() WHERE user_id=$3`, newStatus, tier, uid); err != nil {
 		fail(w, 500, "could not update KYC result")
@@ -156,20 +166,47 @@ func verifyDojahSignature(body []byte, signature, secret string) bool {
 	return len(signature) == len(expected) && subtle.ConstantTimeCompare([]byte(strings.ToLower(signature)), []byte(expected)) == 1
 }
 
-func dojahSelfiePassed(raw json.RawMessage) bool {
-	var data map[string]json.RawMessage
-	if json.Unmarshal(raw, &data) != nil {
+// dojahStepsPassed reports whether the individual checks in a kyc_widget
+// payload passed. Dojah's verification_status only says the flow finished, so a
+// Completed session can still contain a failed identity or biometric check, and
+// approving it would grant the higher verification limits to an unverified
+// identity.
+//
+// Approval requires an explicitly passing selfie/liveness step and no failed
+// identity step. Step keys that are missing from the payload are ignored so that
+// flows using other step names keep working; an identity step that is present
+// but failed always blocks approval.
+func dojahStepsPassed(raw json.RawMessage) bool {
+	var steps map[string]json.RawMessage
+	if json.Unmarshal(raw, &steps) != nil {
 		return false
 	}
-	var selfie struct {
-		Status bool `json:"status"`
+	statusOf := func(key string) (present, passed bool) {
+		body, ok := steps[key]
+		if !ok {
+			return false, false
+		}
+		var step struct {
+			Status *bool `json:"status"`
+		}
+		if json.Unmarshal(body, &step) != nil || step.Status == nil {
+			return true, false
+		}
+		return true, *step.Status
 	}
-	if json.Unmarshal(data["selfie"], &selfie) == nil && selfie.Status {
-		return true
+	biometricPassed := false
+	for _, key := range []string{"selfie", "liveness"} {
+		if _, passed := statusOf(key); passed {
+			biometricPassed = true
+		}
 	}
-	// Some published flows call the biometric step "liveness".
-	if json.Unmarshal(data["liveness"], &selfie) == nil && selfie.Status {
-		return true
+	if !biometricPassed {
+		return false
 	}
-	return false
+	for _, key := range []string{"id", "nin", "bvn", "drivers_license", "passport"} {
+		if present, passed := statusOf(key); present && !passed {
+			return false
+		}
+	}
+	return true
 }
