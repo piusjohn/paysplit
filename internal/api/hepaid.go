@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,6 +35,10 @@ func (a *API) GetCollectionAccount(w http.ResponseWriter, r *http.Request) {
 	err := a.db.QueryRow(r.Context(), `
 		SELECT id,COALESCE(provider_ref,''),COALESCE(virtual_account_number,'')
 		FROM wallets WHERE user_id=$1 AND kind='collection'`, userID(r)).Scan(&walletID, &providerRef, &accountNumber)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "collection account has not been created")
+		return
+	}
 	if err != nil {
 		fail(w, 500, "could not load collection account")
 		return
@@ -133,6 +138,10 @@ func (a *API) CreateCollectionAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	var walletID, name, kind, providerRef string
 	err := a.db.QueryRow(r.Context(), `SELECT id,name,kind,COALESCE(provider_ref,'') FROM wallets WHERE user_id=$1 AND kind='collection'`, uid).Scan(&walletID, &name, &kind, &providerRef)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "collection wallet unavailable")
+		return
+	}
 	if err != nil {
 		fail(w, 500, "collection wallet unavailable")
 		return
@@ -570,7 +579,10 @@ func (a *API) processSplitJob(ctx context.Context, paymentReference string) (boo
 	if len(message) > 500 {
 		message = message[:500]
 	}
-	if recorder.Code >= 500 || recorder.Code == http.StatusConflict {
+	// A 429 means the KYC per-split or daily cap rejected the split. Those caps
+	// reset, so the job stays queued instead of failing permanently; 409 means a
+	// concurrent attempt holds the idempotency key.
+	if recorder.Code >= 500 || recorder.Code == http.StatusConflict || recorder.Code == http.StatusTooManyRequests {
 		if err = a.updateSplitJob(ctx, job.ID, "pending", "", message); err != nil {
 			return true, err
 		}

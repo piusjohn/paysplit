@@ -58,7 +58,7 @@ Registration creates a collection wallet and a savings wallet. Protected routes 
 
 | Area | Routes | Notes |
 | --- | --- | --- |
-| Authentication | `POST /v1/auth/register`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me`, `DELETE /v1/me` | Argon2id password hashes; revocable database sessions. Account deletion requires the account email and is refused while financial history exists; audit records are anonymized. |
+| Authentication | `POST /v1/auth/register`, `POST /v1/auth/login`, `POST /v1/auth/logout`, `GET /v1/me`, `DELETE /v1/me` | Argon2id password hashes; revocable database sessions. Failed sign-ins and password reset requests are rate limited per client, and failed sign-ins per account. Account deletion requires the account email and is refused while financial history exists; audit records are anonymized. |
 | Wallets | `GET|POST /v1/wallets`, `GET|PATCH|DELETE /v1/wallets/{id}` | Delete is allowed only for empty savings wallets with no ledger or rule references. |
 | Beneficiaries | `GET|POST /v1/beneficiaries`, `GET|PATCH|DELETE /v1/beneficiaries/{id}` | Account numbers are encrypted at rest; responses expose only the last four digits. Referenced beneficiaries cannot be deleted. |
 | Rules | `GET|POST /v1/rules`, `GET|PUT|DELETE /v1/rules/{id}` | Fixed kobo values or percentage basis points; exactly one wallet or beneficiary destination. Rules with transfer history cannot be deleted. |
@@ -109,4 +109,6 @@ For copyable API-only steps, see the [demo runbook](DEMO.md). It uses `curl` and
 
 ## Deployment
 
-The Vercel build is configured in `vercel.json`. Runtime configuration is supplied through Vercel environment variables; migrations run when the service starts. Configure Dojah with `DOJAH_FLOW_URL` and `DOJAH_WEBHOOK_SECRET`, HePaid with `HEPAID_API_KEY` and `HEPAID_WEBHOOK_SECRET`, and the transfer worker with `TRANSFER_WORKER_TOKEN`. ZeptoMail settings are optional and are listed in `.env.example`. Keep credentials in the deployment secret settings or ignored local `.env`. See [`TOOL_CHOICES.md`](TOOL_CHOICES.md) for the stack and provider choices.
+The Vercel build is configured in `vercel.json`. Runtime configuration is supplied through Vercel environment variables; migrations run when the service starts.
+
+Migrations are skipped automatically when `VERCEL_ENV` is `preview`, because `DATABASE_URL` is normally shared between the preview and production environments and a branch preview must not migrate the production database. Set `SKIP_MIGRATIONS` to `1` or `0` to override that decision explicitly. The sign-in and password reset limits are in-process counters: they bound abuse per instance, and a shared counter store would be needed for a strict global quota. Configure Dojah with `DOJAH_FLOW_URL` and `DOJAH_WEBHOOK_SECRET`, HePaid with `HEPAID_API_KEY` and `HEPAID_WEBHOOK_SECRET`, and the transfer worker with `TRANSFER_WORKER_TOKEN`. ZeptoMail settings are optional and are listed in `.env.example`. Keep credentials in the deployment secret settings or ignored local `.env`. See [`TOOL_CHOICES.md`](TOOL_CHOICES.md) for the stack and provider choices.

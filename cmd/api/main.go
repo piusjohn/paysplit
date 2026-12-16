@@ -32,7 +32,9 @@ func main() {
 	if err := pool.Ping(ctx); err != nil {
 		log.Fatal(err)
 	}
-	if err := runMigrations(ctx, pool); err != nil {
+	if !migrationsEnabled() {
+		log.Print("database migrations skipped: SKIP_MIGRATIONS is set or this is a preview deployment")
+	} else if err := runMigrations(ctx, pool); err != nil {
 		log.Fatalf("database migrations failed: %v", err)
 	}
 
@@ -113,6 +115,19 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 	db := stdlib.OpenDBFromPool(pool)
 	defer db.Close()
 	return goose.UpContext(ctx, db, ".")
+}
+
+// migrationsEnabled stops preview deployments from migrating a database they
+// share with production. Set SKIP_MIGRATIONS=1 to skip explicitly, or =0 to run
+// migrations in a preview anyway.
+func migrationsEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SKIP_MIGRATIONS"))) {
+	case "1", "true", "yes", "on":
+		return false
+	case "0", "false", "no", "off":
+		return true
+	}
+	return !strings.EqualFold(os.Getenv("VERCEL_ENV"), "preview")
 }
 
 func env(k, fallback string) string {

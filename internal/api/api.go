@@ -29,6 +29,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/piusjohn/paysplit/internal/split"
 	"golang.org/x/crypto/argon2"
@@ -38,6 +39,11 @@ type API struct {
 	db       *pgxpool.Pool
 	validate *validator.Validate
 	jwtKey   []byte
+
+	// Best-effort anti-abuse limits; see limiter.go for the caveats.
+	loginByClient  *rateLimiter
+	loginBySubject *rateLimiter
+	resetByClient  *rateLimiter
 }
 
 //go:embed openapi.yaml
@@ -70,7 +76,16 @@ type claims struct {
 }
 
 func New(db *pgxpool.Pool) *API {
-	return &API{db: db, validate: validator.New(), jwtKey: []byte(os.Getenv("JWT_SECRET"))}
+	return &API{
+		db:       db,
+		validate: validator.New(),
+		jwtKey:   []byte(os.Getenv("JWT_SECRET")),
+		// Thirty failed sign-ins per client and ten per account per five
+		// minutes; five reset requests per client per hour.
+		loginByClient:  newRateLimiter(30, 5*time.Minute),
+		loginBySubject: newRateLimiter(10, 5*time.Minute),
+		resetByClient:  newRateLimiter(5, time.Hour),
+	}
 }
 func (a *API) Health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]string{"status": "ok"})
@@ -122,7 +137,11 @@ func (a *API) Register(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	_, err = tx.Exec(r.Context(), `INSERT INTO users(id,email,password_hash,password_salt) VALUES($1,$2,$3,$4)`, uid, strings.ToLower(in.Email), hash, salt)
 	if err != nil {
-		fail(w, 409, "email already registered")
+		if isUniqueViolation(err) {
+			fail(w, 409, "email already registered")
+			return
+		}
+		fail(w, 500, "database error")
 		return
 	}
 	_, err = tx.Exec(r.Context(), `INSERT INTO kyc(user_id,status) VALUES($1,'unverified')`, uid)
@@ -155,10 +174,18 @@ func (a *API) Login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) || !a.valid(w, in) {
 		return
 	}
+	clientKey := "client:" + clientAddress(r)
+	subjectKey := "subject:" + strings.ToLower(in.Email)
+	if a.loginByClient.Exceeded(clientKey) || a.loginBySubject.Exceeded(subjectKey) {
+		fail(w, 429, "too many sign-in attempts; try again later")
+		return
+	}
 	var uid string
 	var hash, salt []byte
 	err := a.db.QueryRow(r.Context(), `SELECT id,password_hash,password_salt FROM users WHERE email=$1`, strings.ToLower(in.Email)).Scan(&uid, &hash, &salt)
 	if err != nil || !equal(hash, argon2.IDKey([]byte(in.Password), salt, 2, 64*1024, 2, 32)) {
+		a.loginByClient.Record(clientKey)
+		a.loginBySubject.Record(subjectKey)
 		fail(w, 401, "invalid email or password")
 		return
 	}
@@ -233,6 +260,10 @@ func (a *API) Logout(w http.ResponseWriter, r *http.Request) {
 func (a *API) Me(w http.ResponseWriter, r *http.Request) {
 	var email, kyc string
 	err := a.db.QueryRow(r.Context(), `SELECT u.email,k.status FROM users u JOIN kyc k ON k.user_id=u.id WHERE u.id=$1`, userID(r)).Scan(&email, &kyc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "account not found")
+		return
+	}
 	if err != nil {
 		fail(w, 500, "database error")
 		return
@@ -1120,6 +1151,10 @@ func (a *API) TransactionStatement(w http.ResponseWriter, r *http.Request) {
 func (a *API) KYCStatus(w http.ResponseWriter, r *http.Request) {
 	var state string
 	err := a.db.QueryRow(r.Context(), `SELECT status FROM kyc WHERE user_id=$1`, userID(r)).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 404, "KYC record not found")
+		return
+	}
 	if err != nil {
 		fail(w, 500, "database error")
 		return
@@ -1173,6 +1208,12 @@ func (a *API) PasswordResetRequest(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) || !a.valid(w, in) {
 		return
 	}
+	clientKey := "reset:" + clientAddress(r)
+	if a.resetByClient.Exceeded(clientKey) {
+		fail(w, 429, "too many password reset requests; try again later")
+		return
+	}
+	a.resetByClient.Record(clientKey)
 	if os.Getenv("SMTP_HOST") == "" || os.Getenv("SMTP_USERNAME") == "" || os.Getenv("SMTP_PASSWORD") == "" || os.Getenv("SMTP_FROM") == "" || os.Getenv("PUBLIC_API_URL") == "" {
 		fail(w, 503, "password reset email is unavailable")
 		return
@@ -1302,6 +1343,13 @@ func intEnv(k string, fallback int) int {
 	return n
 }
 func equal(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 1 }
+
+// isUniqueViolation reports whether err is a PostgreSQL unique constraint
+// failure, so callers can distinguish "already exists" from a real fault.
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
 func randomToken(n int) string {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
