@@ -74,21 +74,6 @@ paths:
     get:
       responses:
         '200': { description: Authenticated user and KYC status }
-    delete:
-      description: Permanently deletes the authenticated user's account after password confirmation if it has no financial history.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [password]
-              properties:
-                password: { type: string, minLength: 12, maxLength: 128 }
-      responses:
-        '204': { description: Account deleted }
-        '401': { description: Incorrect password }
-        '409': { description: Account has financial history and cannot be deleted }
   /v1/wallets:
     get:
       responses:
